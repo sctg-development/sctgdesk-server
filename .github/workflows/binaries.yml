@@ -61,7 +61,7 @@ jobs:
       # the sqlx macros check the queries against a database at compile time
       DATABASE_URL: sqlite://${{ github.workspace }}/db_v2.sqlite3
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           submodules: recursive
 
@@ -86,7 +86,7 @@ jobs:
           key: binaries-${{ matrix.target }}
 
       # The web console and the API documentation are embedded in the binaries
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 20
 
@@ -199,7 +199,7 @@ jobs:
       - name: Upload the unsigned executables for SignPath
         if: ${{ matrix.os_name == 'windows' }}
         id: unsigned
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: unsigned-windows-${{ matrix.arch }}
           path: signpath/unsigned/*.exe
@@ -286,7 +286,7 @@ jobs:
           rm -f notarize.json
 
       # Only to hand the archives to the publish job; deleted after a day
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: binaries-${{ matrix.os_name }}-${{ matrix.arch }}
           path: dist/*.zip
@@ -304,7 +304,7 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       TAG: ${{ inputs.tag }}
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v7
         with:
           path: dist
           pattern: binaries-*
