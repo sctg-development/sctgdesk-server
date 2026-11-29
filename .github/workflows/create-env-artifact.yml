@@ -14,6 +14,11 @@
 # You should have received a copy of the GNU Affero General Public License
 # along with this program. If not, see <http://www.gnu.org/licenses/>.
 #
+# env.tar.gz.enc is a shared encrypted artifact containing the .env file it can be locally decrypted with the CRYPTOKEN secret.
+# ```bash
+# openssl enc -d -aes-256-cbc -in env.tar.gz.enc -out env.tar.gz -iter 10000 -pass pass:"$CRYPTOKEN"
+# tar -xzf env.tar.gz
+# ```
 name: Create shared encrypted .env artifact
 
 on:
@@ -85,7 +90,7 @@ jobs:
         run: |
           tar -czf _env_.tar.gz \
             .env
-          openssl enc -aes-256-cbc -salt -in _env_.tar.gz -out .env.enc -iter 10000 -pass pass:"${{ secrets.CRYPTOKEN }}"
+          openssl enc -aes-256-cbc -salt -in _env_.tar.gz -out env.tar.gz.enc -iter 10000 -pass pass:"${{ secrets.CRYPTOKEN }}"
           rm .env _env_.tar.gz
 
       - name: Upload shared encrypted artifact
@@ -93,4 +98,4 @@ jobs:
         with:
           name: shared-env
           include-hidden-files: true
-          path: .env.enc
+          path: env.tar.gz.enc
