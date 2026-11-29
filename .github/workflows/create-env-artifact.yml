@@ -1,0 +1,101 @@
+# Copyright (c) 2024-2026 Ronan LE MEILLAT
+# License: AGPL-3.0-or-later
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU Affero General Public License as
+# published by the Free Software Foundation, either version 3 of the
+# License, or (at your option) any later version.
+#
+# This program is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+# GNU Affero General Public License for more details.
+#
+# You should have received a copy of the GNU Affero General Public License
+# along with this program. If not, see <http://www.gnu.org/licenses/>.
+#
+name: Create shared encrypted .env artifact
+
+on:
+  workflow_call: {}
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+jobs:
+  create-env:
+    runs-on: ubuntu-latest
+    steps:  
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          submodules: "recursive"
+          fetch-depth: 1
+
+      - name: Create .env file (shared secrets from deploy-worker.yaml)
+        run: |
+          echo "API_SERVER=${{ secrets.API_SERVER }}" >> .env
+          echo "APP_NAME=${{ secrets.APP_NAME }}" >> .env
+          echo "APP_NAME_LOW=${{ secrets.APP_NAME_LOW }}" >> .env
+          echo "AWS_ACCESS_KEY_ID=${{ secrets.AWS_ACCESS_KEY_ID }}" >> .env
+          echo "AWS_S3_BUCKET=${{ secrets.AWS_S3_BUCKET }}" >> .env
+          echo "AWS_S3_ENDPOINT=${{ secrets.AWS_S3_ENDPOINT }}" >> .env
+          echo "AWS_SECRET_ACCESS_KEY=${{ secrets.AWS_SECRET_ACCESS_KEY }}" >> .env
+          echo "AZURE_TRANSLATOR_KEY=${{ secrets.AZURE_TRANSLATOR_KEY }}" >> .env
+          echo "CLOUDFLARE_ACCOUNT_ID=${{ secrets.CLOUDFLARE_ACCOUNT_ID }}" >> .env
+          echo "CLOUDFLARE_AIG_TOKEN=${{ secrets.CLOUDFLARE_AIG_TOKEN }}" >> .env
+          echo "CLOUDFLARE_API_TOKEN=${{ secrets.CLOUDFLARE_API_TOKEN }}" >> .env
+          echo "CLOUDFLARE_PROJECT_NAME=${{ secrets.CLOUDFLARE_PROJECT_NAME }}" >> .env
+          echo "CODECOV_TOKEN=${{ secrets.CODECOV_TOKEN }}" >> .env
+          echo "CRYPTOKEN=${{ secrets.CRYPTOKEN }}" >> .env
+          echo "DOCKER_IMAGE=${{ secrets.DOCKER_IMAGE }}" >> .env
+          echo "DOCKER_IMAGE_CLASSIC=${{ secrets.DOCKER_IMAGE_CLASSIC }}" >> .env
+          echo "DOCKER_PASSWORD=${{ secrets.DOCKER_PASSWORD }}" >> .env
+          echo "DOCKER_USERNAME=${{ secrets.DOCKER_USERNAME }}" >> .env
+          echo "IOS_BUNDLE_ID=${{ secrets.IOS_BUNDLE_ID }}" >> .env
+          echo "IOS_DISTRIBUTION_PROFILE=${{ secrets.IOS_DISTRIBUTION_PROFILE }}" >> .env
+          echo "MACOS2_P12_BASE64=${{ secrets.MACOS2_P12_BASE64 }}" >> .env
+          echo "MACOS3_P12_BASE64=${{ secrets.MACOS3_P12_BASE64 }}" >> .env
+          echo "MACOS_CODESIGN_IDENTITY=${{ secrets.MACOS_CODESIGN_IDENTITY }}" >> .env
+          echo "MACOS_NOTARIZE_JSON=${{ secrets.MACOS_NOTARIZE_JSON }}" >> .env
+          echo "MACOS_P12_BASE64=${{ secrets.MACOS_P12_BASE64 }}" >> .env
+          echo "MACOS_P12_PASSWORD=${{ secrets.MACOS_P12_PASSWORD }}" >> .env
+          echo "MOBILE_PROVISION_PROFILE=${{ secrets.MOBILE_PROVISION_PROFILE }}" >> .env
+          echo "ORG_NAME=${{ secrets.ORG_NAME }}" >> .env
+          echo "RENDEZVOUS_SERVER=${{ secrets.RENDEZVOUS_SERVER }}" >> .env
+          echo "REPO_APK_PRIVATE_KEY=${{ secrets.REPO_APK_PRIVATE_KEY }}" >> .env
+          echo "REPO_GPG_PASSPHRASE=${{ secrets.REPO_GPG_PASSPHRASE }}" >> .env
+          echo "REPO_GPG_PRIVATE_KEY=${{ secrets.REPO_GPG_PRIVATE_KEY }}" >> .env
+          echo "RS_PUB_KEY=${{ secrets.RS_PUB_KEY }}" >> .env
+          echo "WINGET_TOKEN=${{ secrets.WINGET_TOKEN }}" >> .env
+
+          # Secrets d'organisation également accessibles
+          echo "AI_JSON_CRYPTOKEN=${{ secrets.AI_JSON_CRYPTOKEN }}" >> .env
+          echo "COHERE_API_KEYS=${{ secrets.COHERE_API_KEYS }}" >> .env
+          echo "GEMINI_API_KEYS=${{ secrets.GEMINI_API_KEYS }}" >> .env
+          echo "MISTRAL_API_KEYS=${{ secrets.MISTRAL_API_KEYS }}" >> .env
+          echo "NPMJS_TOKEN=${{ secrets.NPMJS_TOKEN }}" >> .env
+          echo "OPENROUTER_API_KEYS=${{ secrets.OPENROUTER_API_KEYS }}" >> .env
+          echo "OP_SERVICE_ACCOUNT_TOKEN=${{ secrets.OP_SERVICE_ACCOUNT_TOKEN }}" >> .env
+          echo "TURBO_TEAM=${{ secrets.TURBO_TEAM }}" >> .env
+          echo "TURBO_TOKEN=${{ secrets.TURBO_TOKEN }}" >> .env          
+
+      - name: Generate wrangler.jsonc from .env
+        run: |
+          python3 scripts/generate-wrangler-jsonc.py .env apps/merchant/wrangler.jsonc apps/merchant/wrangler.jsonc
+          python3 scripts/generate-wrangler-jsonc.py --skip-routes .env apps/mcp/wrangler.jsonc apps/mcp/wrangler.jsonc
+
+      - name: Create encrypted artifact with .env
+        run: |
+          tar -czf _env_.tar.gz \
+            .env
+          openssl enc -aes-256-cbc -salt -in _env_.tar.gz -out .env.enc -iter 10000 -pass pass:"${{ secrets.CRYPTOKEN }}"
+          rm .env _env_.tar.gz
+
+      - name: Upload shared encrypted artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: shared-env
+          include-hidden-files: true
+          path: .env.enc
