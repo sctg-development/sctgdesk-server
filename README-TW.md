@@ -4,14 +4,20 @@
   <a href="#configuration">Configuration</a> •
   <a href="#clients">Clients</a> •
   <a href="#build-it-yourself">Build</a> •
+  <a href="#support-sctgdesk">Sponsor</a> •
   <a href="https://sctg-development.github.io/sctgdesk-server/">Manual</a><br>
   [<a href="README-FR.md">French</a>] | [<a href="README-DE.md">Deutsch</a>] | [<a href="README-NL.md">Nederlands</a>] | [<a href="README-TW.md">繁體中文</a>] | [<a href="README-ZH.md">简体中文</a>] | [<a href="README-RU.md">Русский</a>]<br>
 </p>
 
 # SCTGDesk
 
-![Docker Pulls](https://img.shields.io/docker/pulls/sctg/sctgdesk-server)
+[![Docker Pulls](https://img.shields.io/docker/pulls/sctg/sctgdesk-server)](https://hub.docker.com/r/sctg/sctgdesk-server)
+[![GitHub stars](https://img.shields.io/github/stars/sctg-development/sctgdesk-server?style=flat)](https://github.com/sctg-development/sctgdesk-server/stargazers)
 [![CI](https://github.com/sctg-development/sctgdesk-server/actions/workflows/ci.yml/badge.svg)](https://github.com/sctg-development/sctgdesk-server/actions/workflows/ci.yml)
+[![Sponsor](https://img.shields.io/badge/sponsor-sctg--development-ea4aaa?logo=githubsponsors)](https://github.com/sponsors/sctg-development)
+
+**A complete self-hosted remote-desktop server: the RustDesk server, plus the REST API, web console, web client and
+packages for Linux, OpenWrt, Windows and macOS that the open-source upstream does not ship.**
 
 SCTGDesk is a self-hosted remote-desktop server, with its own clients, derived from
 [RustDesk](https://github.com/rustdesk/rustdesk). It is free software under the **AGPL-3.0**.
@@ -22,6 +28,11 @@ SCTGDesk is a self-hosted remote-desktop server, with its own clients, derived f
 
 This repository is the whole project: the server, the API server, the web console and the client overlay. It replaces
 the former repositories `sctgdesk-api-server` and `sctgdesk`, which are archived.
+
+> **Using SCTGDesk? Tell us.** The image has been pulled more than 100,000 times, but we hear from very few of you.
+> A star, a line in [Discussions](https://github.com/sctg-development/sctgdesk-server/discussions) or an entry in
+> [ADOPTERS.md](ADOPTERS.md) takes a minute and tells us the work is useful.
+> If your team depends on it, please read [Support SCTGDesk](#support-sctgdesk).
 
 ## What you get
 
@@ -271,6 +282,48 @@ The latest version and the download links are read from `s3config.toml` (S3-comp
     for your own servers, see [custom builds](docs/custom-builds.md#the-client). The **web client** is built from
     the same overlay.
 
+## Support SCTGDesk
+
+SCTGDesk is free and stays free. It is also maintained by a very small team, in its spare time, and it is easy to
+forget that someone is behind a `docker pull`.
+
+**What the work actually is.** Following every upstream RustDesk release and keeping the server compatible with
+official clients; the encrypted TCP/WebSocket key exchange and the web client that upstream does not provide;
+building, signing and testing packages for five platforms (including MIPS routers, which means real hardware);
+publishing the apt, dnf and apk repositories; answering issues; and security fixes.
+
+**If SCTGDesk saves you time or runs something your business depends on, please consider supporting it:**
+
+*   **Companies and teams**: if you run SCTGDesk for your staff, your customers or your products, sponsorship is the
+    most direct way to make sure the project is still maintained in two years. It also lets us prioritise the
+    features and fixes you ask for.
+*   **Individuals and home labs**: even a small monthly amount tells us the work is worth continuing.
+
+<!-- Adjust to match the tiers configured on https://github.com/sponsors/sctg-development -->
+
+| | What you get |
+|---|---|
+| **Any amount** | Our thanks, and your name (if you wish) in [SPONSORS.md](SPONSORS.md) |
+| **Supporter** | Your name or logo in this README |
+| **Business** | Logo and link in this README and on the documentation site, and priority attention to your issues |
+
+**[Become a sponsor on GitHub](https://github.com/sponsors/sctg-development)**
+
+**No money? You can still help.**
+
+*   Star the repository: it is how other people find the project.
+*   Tell us how you use it in [Discussions](https://github.com/sctg-development/sctgdesk-server/discussions) or
+    [ADOPTERS.md](ADOPTERS.md) (company names are optional).
+*   Report a bug with the logs, test a pre-release, improve the documentation or a translation.
+*   Package SCTGDesk for a distribution we do not cover yet.
+
+### Sponsors
+
+<!-- Add sponsors here, with their agreement. -->
+
+Thank you to everyone who supports the project, and in particular to
+[@KardelSniper](https://github.com/KardelSniper), our first sponsor.
+
 ## Build it yourself
 
 You need a Rust toolchain and, for the web console, Node.js 20.
@@ -302,7 +355,7 @@ client builds, packaging, releases and syncing with upstream.
 
 <img width="1089" alt="address books" src="https://github.com/sctg-development/sctgdesk-server/assets/165936401/db13010b-077a-4e14-943b-9d8de3266f82">
 
-<img width="730" alt="rues" src="https://github.com/sctg-development/sctgdesk-api-server/assets/165936401/3a990deb-d8bb-4725-a47d-435ec3667fee">
+<img width="730" alt="rules" src="https://github.com/sctg-development/sctgdesk-api-server/assets/165936401/3a990deb-d8bb-4725-a47d-435ec3667fee">
 
 <img width="621" alt="add rules" src="https://github.com/sctg-development/sctgdesk-api-server/assets/165936401/355f3903-2b54-4b08-abd0-e33c84a260ed">
 
@@ -312,11 +365,11 @@ client builds, packaging, releases and syncing with upstream.
 
 ### In the client
 
-<img width="913" alt="Capture d’écran 2024-05-24 à 12 14 34" src="https://github.com/sctg-development/sctgdesk-server/assets/165936401/1b253577-dce2-4163-9a49-ba4b3da37812">
+<img width="913" alt="client 1" src="https://github.com/sctg-development/sctgdesk-server/assets/165936401/1b253577-dce2-4163-9a49-ba4b3da37812">
 
-<img width="923" alt="Capture d’écran 2024-05-24 à 12 07 21" src="https://github.com/sctg-development/sctgdesk-server/assets/165936401/c49b3aba-b13f-4b15-a69c-d492a90e774a">
+<img width="923" alt="client 2" src="https://github.com/sctg-development/sctgdesk-server/assets/165936401/c49b3aba-b13f-4b15-a69c-d492a90e774a">
 
-<img width="927" alt="Capture d’écran 2024-05-24 à 12 07 32" src="https://github.com/sctg-development/sctgdesk-server/assets/165936401/f447f5fa-bc77-4bc6-858a-c6cadf9b7f6c">
+<img width="927" alt="client 3" src="https://github.com/sctg-development/sctgdesk-server/assets/165936401/f447f5fa-bc77-4bc6-858a-c6cadf9b7f6c">
 
 ## Security
 
@@ -336,15 +389,13 @@ check that it was not modified after the build.
 *   The files are built from the source of this repository by the GitHub Actions workflows (`.github/workflows/`), then
     sent to SignPath from the same run: SignPath checks that they come from this repository.
 *   The macOS programs are signed and notarized with the Apple Developer ID of the maintainers.
-*   Check the SHA-256 sums published with each release in any case.
+*   Check the SHA-256 sums published with each release before running a downloaded binary.
 
 ## License and source code
 
 SCTGDesk is distributed under the [GNU Affero General Public License v3](LICENSE). The source code of every release
 is in this repository, at the tag of that release. If you modify this software and let other people use it over a
 network, section 13 of the license requires you to offer them the corresponding source code of your modified version.
-
-Check the SHA-256 sums published with each release before running a downloaded binary.
 
 ## Contributing
 

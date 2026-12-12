@@ -4,14 +4,20 @@
   <a href="#configuration">Configuration</a> •
   <a href="#clients">Clients</a> •
   <a href="#build-it-yourself">Build</a> •
+  <a href="#support-sctgdesk">Sponsor</a> •
   <a href="https://sctg-development.github.io/sctgdesk-server/">Manual</a><br>
   [<a href="README-FR.md">French</a>] | [<a href="README-DE.md">Deutsch</a>] | [<a href="README-NL.md">Nederlands</a>] | [<a href="README-TW.md">繁體中文</a>] | [<a href="README-ZH.md">简体中文</a>] | [<a href="README-RU.md">Русский</a>]<br>
 </p>
 
 # SCTGDesk
 
-![Docker Pulls](https://img.shields.io/docker/pulls/sctg/sctgdesk-server)
+[![Docker Pulls](https://img.shields.io/docker/pulls/sctg/sctgdesk-server)](https://hub.docker.com/r/sctg/sctgdesk-server)
+[![GitHub stars](https://img.shields.io/github/stars/sctg-development/sctgdesk-server?style=flat)](https://github.com/sctg-development/sctgdesk-server/stargazers)
 [![CI](https://github.com/sctg-development/sctgdesk-server/actions/workflows/ci.yml/badge.svg)](https://github.com/sctg-development/sctgdesk-server/actions/workflows/ci.yml)
+[![Sponsor](https://img.shields.io/badge/sponsor-sctg--development-ea4aaa?logo=githubsponsors)](https://github.com/sponsors/sctg-development)
+
+**Ein vollständiger selbstgehosteter Remote-Desktop-Server: der RustDesk-Server plus die REST-API, Webkonsole, Webclient und
+Pakete für Linux, OpenWrt, Windows und macOS, die vom Open-Source-Upstream nicht ausgeliefert werden.**
 
 SCTGDesk ist ein selbstgehosteter Remote-Desktop-Server mit eigenen Clients, abgeleitet von[RustDesk](https://github.com/rustdesk/rustdesk). Es handelt sich um freie Software unter der**AGPL-3.0**.
 
@@ -21,6 +27,10 @@ SCTGDesk ist ein selbstgehosteter Remote-Desktop-Server mit eigenen Clients, abg
 
 Dieses Repository ist das gesamte Projekt: der Server, der API-Server, die Webkonsole und das Client-Overlay. Es ersetzt
 Die ehemaligen Repositories`sctgdesk-api-server`und`sctgdesk`, die archiviert sind.
+
+> **Mit SCTGDesk? Erzähl uns.**Das Bild wurde mehr als 100.000 Mal abgezogen, aber von nur wenigen von Ihnen hören wir. 
+> Ein Stern, eine Linie in[Diskussionen](https://github.com/sctg-development/sctgdesk-server/discussions)oder ein Eintrag in[ADOPTERS.md](ADOPTERS.md)Es dauert einen Moment und sagt uns, dass die Arbeit nützlich ist. 
+> Wenn Ihr Team darauf angewiesen ist, lesen Sie bitte[SCTGDesk unterstützen](#support-sctgdesk).
 
 ## Was du bekommst
 
@@ -262,6 +272,46 @@ Die neueste Version und die Download-Links werden aus`s3config.toml`(S3-kompatib
     Für Ihre eigenen Server siehe[Benutzerdefinierte Builds](docs/custom-builds.md#the-client). Die**Webclient**ist gebaut aus
     Das gleiche Overlay.
 
+## SCTGDesk unterstützen
+
+SCTGDesk ist kostenlos und bleibt kostenlos. Es wird außerdem von einem sehr kleinen Team in seiner Freizeit gepflegt und ist einfach zu
+Vergiss, dass jemand hinter einem`docker pull`.
+
+**Was die Arbeit tatsächlich ist.**Folge jeder Upstream-RustDesk-Version und halten den Server kompatibel mit
+offizielle Clients; den verschlüsselten TCP/WebSocket-Schlüsselaustausch und den Webclient, den Upstream nicht bereitstellt; 
+Pakete für fünf Plattformen zu erstellen, zu signieren und zu testen (einschließlich MIPS-Routern, was echte Hardware bedeutet); 
+Veröffentlichung der APT-, DNF- und APK-Repositories; Problemlösungen beantworten; sowie Sicherheitsfixe.
+
+**Wenn SCTGDesk Ihnen Zeit spart oder etwas betreibt, von dem Ihr Unternehmen abhängt, sollten Sie es bitte unterstützen:**
+
+*   **Unternehmen und Teams**: Wenn Sie SCTGDesk für Ihr Personal, Ihre Kunden oder Ihre Produkte betreiben, ist Sponsoring das
+    der direkteste Weg, um sicherzustellen, dass das Projekt in zwei Jahren weiterhin instand gehalten wird. Es ermöglicht uns auch, die Prioritäten zu setzen
+    Funktionen und Verbesserungen, die Sie anfordern.
+*   **Einzelpersonen und Heimlabore**: selbst ein kleiner monatlicher Betrag sagt uns, dass die Arbeit es wert ist, fortgesetzt zu werden.
+
+<!-- Adjust to match the tiers configured on https://github.com/sponsors/sctg-development -->
+
+| | Was du bekommst |
+|---|---|
+|**Jeder Betrag**| Unser Dank und Ihr Name (wenn Sie wünschen) in[SPONSORS.md](SPONSORS.md)|
+|**Unterstützer**| Dein Name oder Logo in diesem README |
+|**Geschäft**| Logo und Link in diesem README und auf der Dokumentationsseite sowie vorrangige Aufmerksamkeit für Ihre Probleme |
+
+**[Werde Sponsor auf GitHub](https://github.com/sponsors/sctg-development)**
+
+**Kein Geld? Du kannst immer noch helfen.**
+
+*   Star das Repository: So finden andere Leute das Projekt.
+*   Erzählen Sie uns, wie Sie es in[Diskussionen](https://github.com/sctg-development/sctgdesk-server/discussions)oder[ADOPTERS.md](ADOPTERS.md)(Firmennamen sind optional).
+*   Melde einen Fehler in den Protokollen, teste eine Pre-Release, verbessere die Dokumentation oder eine Übersetzung.
+*   Pack SCTGDesk für eine Distribution, die wir noch nicht abdecken.
+
+### Sponsoren
+
+<!-- Add sponsors here, with their agreement. -->
+
+Vielen Dank an alle, die das Projekt unterstützen, und insbesondere an[@KardelSniper](https://github.com/KardelSniper), unser erster Sponsor.
+
 ## Bau es selbst
 
 Du brauchst eine Rust-Toolchain und für die Webkonsole Node.js 20.
@@ -292,7 +342,7 @@ Client-Builds, Packaging, Releases und Synchronisierung mit Upstream.
 
 <img width="1089" alt="address books" src="https://github.com/sctg-development/sctgdesk-server/assets/165936401/db13010b-077a-4e14-943b-9d8de3266f82">
 
-<img width="730" alt="rues" src="https://github.com/sctg-development/sctgdesk-api-server/assets/165936401/3a990deb-d8bb-4725-a47d-435ec3667fee">
+<img width="730" alt="rules" src="https://github.com/sctg-development/sctgdesk-api-server/assets/165936401/3a990deb-d8bb-4725-a47d-435ec3667fee">
 
 <img width="621" alt="add rules" src="https://github.com/sctg-development/sctgdesk-api-server/assets/165936401/355f3903-2b54-4b08-abd0-e33c84a260ed">
 
@@ -302,11 +352,11 @@ Client-Builds, Packaging, Releases und Synchronisierung mit Upstream.
 
 ### Im Client
 
-<img width="913" alt="Capture d’écran 2024-05-24 à 12 14 34" src="https://github.com/sctg-development/sctgdesk-server/assets/165936401/1b253577-dce2-4163-9a49-ba4b3da37812">
+<img width="913" alt="client 1" src="https://github.com/sctg-development/sctgdesk-server/assets/165936401/1b253577-dce2-4163-9a49-ba4b3da37812">
 
-<img width="923" alt="Capture d’écran 2024-05-24 à 12 07 21" src="https://github.com/sctg-development/sctgdesk-server/assets/165936401/c49b3aba-b13f-4b15-a69c-d492a90e774a">
+<img width="923" alt="client 2" src="https://github.com/sctg-development/sctgdesk-server/assets/165936401/c49b3aba-b13f-4b15-a69c-d492a90e774a">
 
-<img width="927" alt="Capture d’écran 2024-05-24 à 12 07 32" src="https://github.com/sctg-development/sctgdesk-server/assets/165936401/f447f5fa-bc77-4bc6-858a-c6cadf9b7f6c">
+<img width="927" alt="client 3" src="https://github.com/sctg-development/sctgdesk-server/assets/165936401/f447f5fa-bc77-4bc6-858a-c6cadf9b7f6c">
 
 ## Sicherheit
 
@@ -326,15 +376,13 @@ Projekte mit diesem Dienst: Ein signiertes Programm zeigt seinen Publisher an un
 *   Die Dateien werden von der Quelle dieses Repositorys durch die GitHub-Aktionen-Workflows erstellt (`.github/workflows/`), dann
     aus demselben Durchlauf an SignPath gesendet: SignPath überprüft, ob sie aus diesem Repository stammen.
 *   Die macOS-Programme werden mit der Apple Developer ID der Maintainer unterschrieben und notariell beglaubigt.
-*   Prüfen Sie auf jeden Fall die mit jeder Veröffentlichung veröffentlichten SHA-256-Beträge.
+*   Überprüfen Sie die mit jeder Version veröffentlichten SHA-256-Summen, bevor Sie eine heruntergeladene Binärdatei ausführen.
 
 ## Lizenz und Quellcode
 
 SCTGDesk wird unter der[GNU Affero General Public Lizenz v3](LICENSE). Der Quellcode jeder Veröffentlichung
 ist in diesem Repository, unter dem Tag dieser Version. Wenn Sie diese Software ändern und anderen Menschen erlauben, sie über einen
 Network, Abschnitt 13 der Lizenz verlangt, dass Sie ihnen den entsprechenden Quellcode Ihrer modifizierten Version bereitstellen.
-
-Überprüfen Sie die mit jeder Version veröffentlichten SHA-256-Summen, bevor Sie eine heruntergeladene Binärdatei ausführen.
 
 ## Beitrag
 
