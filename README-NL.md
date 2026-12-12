@@ -116,6 +116,9 @@ Pak ze uit en voer ze vervolgens uit vanuit de map waar de data zich zouden moet
 Aan**Windows**ze kunnen worden geïnstalleerd met`winget install SCTG.SCTGDeskServer --scope machine`en als diensten worden uitgevoerd
 (`hbbs.exe --windows-service`, aangemaakt met`sc.exe`): zie[Op Windows](docs/windows.md).
 
+De Windows-uitvoerbare bestanden zijn gratis gecode-ondertekend door[SignPath.io](https://signpath.io)met een certificaat van
+de[SignPath Foundation](https://signpath.org). Zie[Codeondertekening](#code-signing).
+
 ### Docker
 
 Afbeeldingen worden gepubliceerd op[Docker-hub](https://hub.docker.com/r/sctg/sctgdesk-server/)als`sctg/sctgdesk-server`. 
@@ -312,6 +315,18 @@ Client builds, verpakkingen, releases en synchronisatie met upstream.
 *   Wijzig het standaard adminwachtwoord, behoud`id_ed25519`Geheim en back-up maken: het wijzigen ervan zorgt ervoor dat elke klant het afwijst
     jouw server.
 *   Rapporteer kwetsbaarheden zoals beschreven in[SECURITY.md](SECURITY.md).
+
+## Codeondertekening
+
+Gratis codeondertekening voor de Windows-uitvoerbare bestanden van de releases wordt geleverd door[SignPath.io](https://signpath.io), met een
+Certificaat van de[SignPath Foundation](https://signpath.org). Dank aan SignPath voor de ondersteuning van open source
+projecten met deze dienst: een ondertekend programma toont de uitgever en maakt het mogelijk dat Windows (SmartScreen) en antivirussoftware
+Controleer of het niet is aangepast na de build.
+
+*   De bestanden worden opgebouwd vanuit de bron van deze repository door de GitHub Actions-workflows (`.github/workflows/`), dan
+    verzonden naar SignPath vanuit dezelfde run: SignPath controleert of ze uit deze repository komen.
+*   De macOS-programma's worden ondertekend en notaris genotariseerd met de Apple Developer ID van de beheerders.
+*   Controleer in ieder geval de SHA-256-bedragen die bij elke release zijn gepubliceerd.
 
 ## Licentie en broncode
 

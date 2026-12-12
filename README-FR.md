@@ -116,6 +116,9 @@ Décompressez-les, puis exécutez-les depuis le répertoire où les données dev
 On**Windows**ils peuvent être installés avec`winget install SCTG.SCTGDeskServer --scope machine`et fonctionnent en tant que services
 (`hbbs.exe --windows-service`, créé avec`sc.exe`): voir[Sur Windows](docs/windows.md).
 
+Les exécutables Windows sont signés en code, gratuitement, par[SignPath.io](https://signpath.io)avec un certificat de
+le[Fondation SignPath](https://signpath.org). Voir[Signature de code](#code-signing).
+
 ### Docker
 
 Les images sont publiées sur[Docker hub](https://hub.docker.com/r/sctg/sctgdesk-server/)comme`sctg/sctgdesk-server`. 
@@ -312,6 +315,18 @@ Compilation, empaquetage, sorties et synchronisation du client en amont.
 *   Modifier le mot de passe administrateur par défaut, conserver`id_ed25519`Secret et Sauvegarde : Le changer fait rejeter chaque client
     Votre serveur.
 *   Signalez les vulnérabilités comme décrit dans[SECURITY.md](SECURITY.md).
+
+## Signature de code
+
+La signature de code gratuite pour les exécutables Windows des versions est fournie par[SignPath.io](https://signpath.io), avec un
+certificat de la[Fondation SignPath](https://signpath.org). Merci à SignPath pour son soutien à l’open source
+projets avec ce service : un programme signé montre son éditeur et permet à Windows (SmartScreen) ainsi qu’aux logiciels antivirus
+Vérifiez qu’il n’a pas été modifié après la compilation.
+
+*   Les fichiers sont construits à partir de la source de ce référentiel par les flux de travail GitHub Actions (`.github/workflows/`), alors
+    envoyés à SignPath depuis la même exécution : SignPath vérifie qu’ils proviennent de ce référentiel.
+*   Les programmes macOS sont signés et notariés avec l’identifiant développeur Apple des mainteneurs.
+*   Vérifiez dans tous les cas les calculs SHA-256 publiés à chaque version.
 
 ## Licence et code source
 
