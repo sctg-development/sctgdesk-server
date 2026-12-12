@@ -23,8 +23,17 @@ fn run_relay() -> ResultType<()> {
     // a service has no console: its log goes to files (rotated) in the data directory
     let logger = match hbbs::windows_service::log_dir() {
         Some(dir) => logger
-            .log_to_file(FileSpec::default().directory(dir).basename("hbbr").suppress_timestamp())
-            .rotate(Criterion::Size(10_000_000), Naming::Numbers, Cleanup::KeepLogFiles(5))
+            .log_to_file(
+                FileSpec::default()
+                    .directory(dir)
+                    .basename("hbbr")
+                    .suppress_timestamp(),
+            )
+            .rotate(
+                Criterion::Size(10_000_000),
+                Naming::Numbers,
+                Cleanup::KeepLogFiles(5),
+            )
             .append(),
         None => logger.log_to_stdout(),
     };

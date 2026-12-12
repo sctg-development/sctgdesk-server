@@ -5,3 +5,7 @@
 # HEALTH_PORT=21110
 # RUST_LOG=info
 # LOG_FORMAT=json
+# PORT is the port of hbbs, hbbr listens on PORT+1 (default 21116 -> 21117). To set the port of hbbr itself use
+# HBBR_ARGS=-p <port>.
+# KEY=<private key>: ignored while HBBR_ARGS holds "-k _" (the default, key read from id_ed25519); set
+# HBBR_ARGS=-k <your-key> instead, or leave both alone.

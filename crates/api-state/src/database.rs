@@ -1344,6 +1344,38 @@ impl Database {
             query.push_str("role = ?, ");
             query_params.push(if is_admin { "1" } else { "0" }.to_string());
         }
+        // The group travels by name (that is what the web console sends). It is only applied when it names an
+        // existing group: silently ignoring it, or storing a dangling reference, would leave the user in the wrong
+        // group while the caller is told that everything went well (issue #110).
+        if let Some(group_name) = user_parameters
+            .group_name
+            .as_deref()
+            .filter(|g| !g.is_empty())
+        {
+            let group_exists = sqlx::query("SELECT guid FROM grp WHERE name = ?")
+                .bind(group_name)
+                .fetch_optional(&mut *conn)
+                .await;
+            match group_exists {
+                Ok(Some(_)) => {
+                    query.push_str("grp = (SELECT guid FROM grp WHERE name = ?), ");
+                    query_params.push(group_name.to_string());
+                }
+                Ok(None) => {
+                    log::error!("user_update: the group {:?} does not exist", group_name);
+                    return None;
+                }
+                Err(e) => {
+                    log::error!("user_update error: {:?}", e);
+                    return None;
+                }
+            }
+        }
+        // Nothing to change (e.g. only empty fields were sent): "UPDATE user WHERE ..." would be invalid SQL.
+        if query_params.is_empty() {
+            return Some(());
+        }
+        // remove the trailing ", " of the last assignment
         query.pop();
         query.pop();
 
