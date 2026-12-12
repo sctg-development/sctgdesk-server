@@ -76,7 +76,12 @@ static ALWAYS_USE_RELAY: AtomicBool = AtomicBool::new(false);
 use once_cell::sync::Lazy;
 use tokio::sync::Mutex as TokioMutex; // differentiate if needed
 #[derive(Clone)]
-struct PunchReqEntry { tm: Instant, from_ip: String, to_ip: String, to_id: String }
+struct PunchReqEntry {
+    tm: Instant,
+    from_ip: String,
+    to_ip: String,
+    to_id: String,
+}
 static PUNCH_REQS: Lazy<TokioMutex<Vec<PunchReqEntry>>> = Lazy::new(|| TokioMutex::new(Vec::new()));
 const PUNCH_REQ_DEDUPE_SEC: u64 = 60;
 
@@ -551,11 +556,16 @@ impl RendezvousServer {
                     // The client picked the highest version both sides speak.
                     let picked = ex.version;
                     if picked == 0 && std::env::var("REQUIRE_KX_V1").map_or(false, |v| v == "Y") {
-                        log::error!("Handshake failed: key exchange version 0 is refused (REQUIRE_KX_V1)");
+                        log::error!(
+                            "Handshake failed: key exchange version 0 is refused (REQUIRE_KX_V1)"
+                        );
                         return false;
                     }
                     if picked > KX_VERSION_LATEST {
-                        log::error!("Handshake failed: unsupported key exchange version {}", picked);
+                        log::error!(
+                            "Handshake failed: unsupported key exchange version {}",
+                            picked
+                        );
                         return false;
                     }
                     let encrypt = match picked {
@@ -808,7 +818,11 @@ impl RendezvousServer {
     ) -> ResultType<(RendezvousMessage, Option<SocketAddr>)> {
         let mut ph = ph;
         if !key.is_empty() && ph.licence_key != key {
-            log::warn!("Authentication failed from {} for peer {} - invalid key", addr, ph.id);
+            log::warn!(
+                "Authentication failed from {} for peer {} - invalid key",
+                addr,
+                ph.id
+            );
             let mut msg_out = RendezvousMessage::new();
             msg_out.set_punch_hole_response(PunchHoleResponse {
                 failure: punch_hole_response::Failure::LICENSE_MISMATCH.into(),
@@ -825,11 +839,13 @@ impl RendezvousServer {
         {
             let mut msg_out = RendezvousMessage::new();
             if !ph.token.is_empty() {
-                let api_server = std::env::var("API_SERVER").unwrap_or_else(|_| "http://127.0.0.1:21114".to_string());
+                let api_server = std::env::var("API_SERVER")
+                    .unwrap_or_else(|_| "http://127.0.0.1:21114".to_string());
                 let api_url = api_server + "/api/currentUser";
                 // Without an answer the client would wait forever for a punch hole response.
                 let client = Client::builder().timeout(Duration::from_secs(5)).build()?;
-                let res = match client.post(&api_url)
+                let res = match client
+                    .post(&api_url)
                     .bearer_auth(ph.token)
                     .json(&json!({ "id": ph.id, "uuid": "uuid" }))
                     .send()
@@ -837,9 +853,15 @@ impl RendezvousServer {
                 {
                     Ok(res) => res,
                     Err(err) => {
-                        log::error!("logged-in-only: cannot reach the API server at {}: {}", api_url, err);
+                        log::error!(
+                            "logged-in-only: cannot reach the API server at {}: {}",
+                            api_url,
+                            err
+                        );
                         msg_out.set_punch_hole_response(PunchHoleResponse {
-                            other_failure: String::from("The connection is not allowed. The login server is unreachable."),
+                            other_failure: String::from(
+                                "The connection is not allowed. The login server is unreachable.",
+                            ),
                             ..Default::default()
                         });
                         return Ok((msg_out, None));
@@ -848,19 +870,26 @@ impl RendezvousServer {
                 if res.status().is_success() {
                     match res.json::<serde_json::Value>().await {
                         Ok(response_body) => log::debug!("Username: {}", response_body["name"]),
-                        Err(err) => log::debug!("logged-in-only: unreadable answer of the API server: {}", err),
+                        Err(err) => log::debug!(
+                            "logged-in-only: unreadable answer of the API server: {}",
+                            err
+                        ),
                     }
                 } else {
                     log::debug!("Error: {}", res.status());
                     msg_out.set_punch_hole_response(PunchHoleResponse {
-                        other_failure: String::from("The connection is not allowed. Your session expired."),
+                        other_failure: String::from(
+                            "The connection is not allowed. Your session expired.",
+                        ),
                         ..Default::default()
                     });
                     return Ok((msg_out, None));
                 }
             } else {
                 msg_out.set_punch_hole_response(PunchHoleResponse {
-                    other_failure: String::from("The connection is not allowed. You have not logged in."),
+                    other_failure: String::from(
+                        "The connection is not allowed. You have not logged in.",
+                    ),
                     ..Default::default()
                 });
                 return Ok((msg_out, None));
@@ -885,7 +914,7 @@ impl RendezvousServer {
                 });
                 return Ok((msg_out, None));
             }
-            
+
             // record punch hole request (from addr -> peer id/peer_addr)
             {
                 let from_ip = try_into_v4(addr).ip().to_string();
@@ -893,13 +922,23 @@ impl RendezvousServer {
                 let to_id_clone = id.clone();
                 let mut lock = PUNCH_REQS.lock().await;
                 let mut dup = false;
-                for e in lock.iter().rev().take(30) { // only check recent tail subset for speed
+                for e in lock.iter().rev().take(30) {
+                    // only check recent tail subset for speed
                     if e.from_ip == from_ip && e.to_id == to_id_clone {
-                        if e.tm.elapsed().as_secs() < PUNCH_REQ_DEDUPE_SEC { dup = true; }
+                        if e.tm.elapsed().as_secs() < PUNCH_REQ_DEDUPE_SEC {
+                            dup = true;
+                        }
                         break;
                     }
                 }
-                if !dup { lock.push(PunchReqEntry { tm: Instant::now(), from_ip, to_ip, to_id: to_id_clone }); }
+                if !dup {
+                    lock.push(PunchReqEntry {
+                        tm: Instant::now(),
+                        from_ip,
+                        to_ip,
+                        to_id: to_id_clone,
+                    });
+                }
             }
 
             let mut msg_out = RendezvousMessage::new();
@@ -1224,17 +1263,27 @@ impl RendezvousServer {
                 use std::fmt::Write as _;
                 let mut lock = PUNCH_REQS.lock().await;
                 let arg = fds.next();
-                if let Some("-") = arg { lock.clear(); }
-                else {
+                if let Some("-") = arg {
+                    lock.clear();
+                } else {
                     let mut start = arg.and_then(|x| x.parse::<usize>().ok()).unwrap_or(0);
-                    let mut page_size = fds.next().and_then(|x| x.parse::<usize>().ok()).unwrap_or(10);
-                    if page_size == 0 { page_size = 10; }
+                    let mut page_size = fds
+                        .next()
+                        .and_then(|x| x.parse::<usize>().ok())
+                        .unwrap_or(10);
+                    if page_size == 0 {
+                        page_size = 10;
+                    }
                     for (_, e) in lock.iter().enumerate().skip(start).take(page_size) {
                         let age = e.tm.elapsed();
                         let event_system = std::time::SystemTime::now() - age;
                         let event_iso = chrono::DateTime::<chrono::Utc>::from(event_system)
                             .to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
-                        let _ = writeln!(res, "{} {} -> {}@{}", event_iso, e.from_ip, e.to_id, e.to_ip);
+                        let _ = writeln!(
+                            res,
+                            "{} {} -> {}@{}",
+                            event_iso, e.from_ip, e.to_id, e.to_ip
+                        );
                     }
                 }
             }
@@ -1636,7 +1685,10 @@ mod key_exchange_tests {
         let (client_pk, sealed, _) = client_seal(server_pk.0);
         let mut sealed: [u8; 48] = sealed.try_into().unwrap();
         sealed[0] ^= 0xff;
-        assert_eq!(get_symetric_key_from_msg(server_sk.0, client_pk, &sealed), None);
+        assert_eq!(
+            get_symetric_key_from_msg(server_sk.0, client_pk, &sealed),
+            None
+        );
     }
 
     #[test]
@@ -1645,7 +1697,10 @@ mod key_exchange_tests {
         let (_, sealed, _) = client_seal(server_pk.0);
         let (other_pk, _) = box_::gen_keypair();
         let sealed: [u8; 48] = sealed.try_into().unwrap();
-        assert_eq!(get_symetric_key_from_msg(server_sk.0, other_pk.0, &sealed), None);
+        assert_eq!(
+            get_symetric_key_from_msg(server_sk.0, other_pk.0, &sealed),
+            None
+        );
     }
 
     #[test]
@@ -1654,7 +1709,10 @@ mod key_exchange_tests {
         let (kx_pk, _) = box_::gen_keypair();
         let signed = sign::sign(&kx_pk.0, &server_sign_sk);
         // what the client does: verify with the server's public key, recover the X25519 key
-        assert_eq!(sign::verify(&signed, &server_sign_pk).unwrap(), kx_pk.0.to_vec());
+        assert_eq!(
+            sign::verify(&signed, &server_sign_pk).unwrap(),
+            kx_pk.0.to_vec()
+        );
         let (wrong_pk, _) = sign::gen_keypair();
         assert!(sign::verify(&signed, &wrong_pk).is_err());
     }

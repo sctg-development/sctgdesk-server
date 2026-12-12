@@ -2388,7 +2388,7 @@ async fn user_update(
     state: &State<ApiState>,
     user: AuthenticatedUser,
     request: Json<UpdateUserRequest>,
-) -> Result<Json<UsersResponse>, status::Unauthorized<()>> {
+) -> Result<Json<UsersResponse>, status::Custom<()>> {
     log::debug!("update_user");
     state.check_maintenance().await;
     let mut guid = uuid_into_guid(request.0.uuid.as_str());
@@ -2403,7 +2403,7 @@ async fn user_update(
         .unwrap_or(false);
 
     if !is_admin && user.info.user_id != guid {
-        return Err(status::Unauthorized::<()>(()));
+        return Err(status::Custom(Status::Unauthorized, ()));
     }
     let response = UsersResponse {
         msg: "success".to_string(),
@@ -2415,8 +2415,13 @@ async fn user_update(
         // a user changes its own profile and password, not its rights or its status
         user_update.is_admin = None;
         user_update.status = None;
+        // nor its group: it decides what the user may reach
+        user_update.group_name = None;
     }
-    state.user_update(guid, user_update).await;
+    // an update that could not be applied (e.g. an unknown group) is reported instead of answering "success"
+    if state.user_update(guid, user_update).await.is_none() {
+        return Err(status::Custom(Status::NotFound, ()));
+    }
     Ok(Json(response))
 }
 

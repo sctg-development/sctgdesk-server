@@ -45,7 +45,9 @@ fn get_or_create_secret_key() -> String {
                 let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
             }
         }
-        Err(e) => hbb_common::log::error!("cannot persist {path}: {e}; the key changes at every start"),
+        Err(e) => {
+            hbb_common::log::error!("cannot persist {path}: {e}; the key changes at every start")
+        }
     }
     key
 }
@@ -59,8 +61,7 @@ fn get_rocket_log_level() -> LogLevel {
         "info" => return LogLevel::Normal,
         "debug" => return LogLevel::Debug,
         "trace" => return LogLevel::Debug,
-        _ => return LogLevel::Off
-        
+        _ => return LogLevel::Off,
     }
 }
 #[rocket::main]
@@ -76,7 +77,10 @@ async fn start_rocket() -> ResultType<()> {
         .merge(("port", port))
         .merge(("log_level", get_rocket_log_level()))
         .merge(("secret_key", get_or_create_secret_key()))
-        .merge(("ident",  format!("SCTGDeskServer/{}", env!("CARGO_PKG_VERSION"))))
+        .merge((
+            "ident",
+            format!("SCTGDeskServer/{}", env!("CARGO_PKG_VERSION")),
+        ))
         .merge(("limits", Limits::new().limit("json", 2.mebibytes())));
     let _rocket = build_rocket(figment).await.ignite().await?.launch().await;
     Ok(())
@@ -117,8 +121,17 @@ fn run_server() -> ResultType<()> {
     // a service has no console: its log goes to files (rotated) in the data directory
     let logger = match hbbs::windows_service::log_dir() {
         Some(dir) => logger
-            .log_to_file(FileSpec::default().directory(dir).basename("hbbs").suppress_timestamp())
-            .rotate(Criterion::Size(10_000_000), Naming::Numbers, Cleanup::KeepLogFiles(5))
+            .log_to_file(
+                FileSpec::default()
+                    .directory(dir)
+                    .basename("hbbs")
+                    .suppress_timestamp(),
+            )
+            .rotate(
+                Criterion::Size(10_000_000),
+                Naming::Numbers,
+                Cleanup::KeepLogFiles(5),
+            )
             .append(),
         None => logger.log_to_stdout(),
     };

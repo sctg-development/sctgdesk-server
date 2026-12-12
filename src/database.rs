@@ -23,7 +23,7 @@ impl deadpool::managed::Manager for DbPool {
     async fn recycle(
         &self,
         obj: &mut SqliteConnection,
-        _:&deadpool::managed::Metrics
+        _: &deadpool::managed::Metrics,
     ) -> deadpool::managed::RecycleResult<SqlxError> {
         Ok(obj.ping().await?)
     }
@@ -50,7 +50,7 @@ impl Database {
         if !std::path::Path::new(url).exists() {
             std::fs::File::create(url).ok();
         }
-        let deadpool_default_size = num_cpus::get()*4; // cf: https://docs.rs/deadpool/0.12.1/deadpool/managed/struct.PoolConfig.html#structfield.max_size
+        let deadpool_default_size = num_cpus::get() * 4; // cf: https://docs.rs/deadpool/0.12.1/deadpool/managed/struct.PoolConfig.html#structfield.max_size
         let n: usize = std::env::var("MAX_DATABASE_CONNECTIONS")
             .unwrap_or_else(|_| deadpool_default_size.to_string().to_owned())
             .parse()
@@ -59,7 +59,10 @@ impl Database {
 
         let pool = Pool::builder(DbPool {
             url: url.to_owned(),
-        }).max_size(n).build().unwrap();
+        })
+        .max_size(n)
+        .build()
+        .unwrap();
         let _ = pool.get().await?; // test
         let db = Database { pool };
         db.create_tables().await?;

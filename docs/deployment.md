@@ -63,6 +63,19 @@ root, like the former packages; to run as a dedicated user, create it, give it t
 and `Group=`. The configuration files named in `Environment=` (`oauth2.toml`, `s3config.toml`) are relative to
 `WorkingDirectory=/var/lib/rustdesk-server/`.
 
+#### Pitfalls of `/etc/default/sctgdesk-hbbr`
+
+- **`PORT` is the port of `hbbs`, not of `hbbr`.** `hbbr` listens on `PORT + 1` (the default `PORT` is 21116, so
+  `hbbr` is on 21117 and its WebSocket port is 21119). Setting `PORT=21117` for `hbbr` makes it listen on 21118. To
+  pick the exact port of the relay, use `HBBR_ARGS=-p 21117` instead (add `-k _` if you want to keep the key check).
+- **`HBBR_ARGS` wins over `KEY`.** The unit sets `HBBR_ARGS=-k _` by default, which means "use the key pair
+  `id_ed25519` of the working directory", so a `KEY=` line is ignored until you replace `HBBR_ARGS` (for instance
+  `HBBR_ARGS=-k <your-key>`, or comment `KEY` out and keep the default).
+- **What to put in the file.** Leave the tuning variables (`LIMIT_SPEED`, `TOTAL_BANDWIDTH`, `SINGLE_BANDWIDTH`,
+  `DOWNGRADE_*`) unset unless you need another value: their defaults are logged at start. Set only what differs from
+  the defaults: the key (once), `HEALTH_PORT` if you probe the relay, and `RUST_LOG`/`LOG_FORMAT`. The start-up log of
+  `hbbr` shows the values it really uses.
+
 ### Archives (Windows, macOS, Linux)
 
 Download the zip of your platform from the release, check it against `SHA256SUMS-*`, unpack it in the directory that

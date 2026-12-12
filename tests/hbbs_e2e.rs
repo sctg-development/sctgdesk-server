@@ -992,6 +992,89 @@ async fn a_user_only_gets_what_its_group_gives_access_to() {
     assert_eq!(get("/api/user-list?current=1&pageSize=10", &alice).0, 401);
 }
 
+/// Issue #110: the group sent when a user is updated was accepted and then dropped, so a user never left its group.
+#[hbb_common::tokio::test(crate = "hbb_common::tokio")]
+async fn an_administrator_moves_a_user_to_another_group() {
+    let _lock = ONE_SERVER_AT_A_TIME
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let server = Server::start(&[], &[]);
+    let admin = login(&server, "admin", "Hello,world!", "ADMIN");
+    let group = r#"{"name":"grpA","note":"","allowed_outgoings":[],"allowed_incomings":[]}"#;
+    assert_eq!(
+        server.http("POST", "/api/group", Some(&admin), group).0,
+        200
+    );
+    let body = r#"{"name":"alice","password":"pw-alice-123","confirm-password":"pw-alice-123","email":"alice@x.org","is_admin":false,"group_name":"Default"}"#;
+    assert_eq!(server.http("POST", "/api/user", Some(&admin), body).0, 200);
+
+    let group_of = |name: &str| -> String {
+        let (status, users) =
+            server.http("GET", "/api/users?current=1&pageSize=100", Some(&admin), "");
+        assert_eq!(status, 200, "{users}");
+        json(&users)["data"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|u| u["name"] == name)
+            .unwrap_or_else(|| panic!("no user {name}: {users}"))["group_name"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    let guid = {
+        let (_, users) = server.http("GET", "/api/users?current=1&pageSize=100", Some(&admin), "");
+        json(&users)["data"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|u| u["name"] == "alice")
+            .unwrap()["guid"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    assert_eq!(group_of("alice"), "Default");
+
+    // the group is applied
+    let put = |token: &str, body: &str| server.http("PUT", "/api/user", Some(token), body);
+    let (status, answer) = put(
+        &admin,
+        &format!(r#"{{"uuid":"{guid}","group_name":"grpA"}}"#),
+    );
+    assert_eq!(status, 200, "{answer}");
+    assert_eq!(group_of("alice"), "grpA");
+
+    // an unknown group is refused, and the user stays where it is
+    let (status, _) = put(
+        &admin,
+        &format!(r#"{{"uuid":"{guid}","group_name":"nope"}}"#),
+    );
+    assert_eq!(status, 404);
+    assert_eq!(group_of("alice"), "grpA");
+
+    // an update that changes nothing is not an SQL error
+    let (status, answer) = put(&admin, &format!(r#"{{"uuid":"{guid}"}}"#));
+    assert_eq!(status, 200, "{answer}");
+
+    // other fields are still applied together with the group
+    let (status, _) = put(
+        &admin,
+        &format!(r#"{{"uuid":"{guid}","email":"new@x.org","group_name":"Default"}}"#),
+    );
+    assert_eq!(status, 200);
+    assert_eq!(group_of("alice"), "Default");
+
+    // a user cannot choose its own group
+    let alice = login(&server, "alice", "pw-alice-123", "ALICE");
+    let (status, _) = put(
+        &alice,
+        &format!(r#"{{"uuid":"{guid}","group_name":"grpA"}}"#),
+    );
+    assert_eq!(status, 200);
+    assert_eq!(group_of("alice"), "Default");
+}
+
 #[test]
 fn a_failed_login_answers_a_json_error() {
     let _lock = ONE_SERVER_AT_A_TIME
@@ -1211,26 +1294,43 @@ async fn the_embedded_assets_are_served_with_or_without_gzip() {
 
     for path in ["/js/sctgdesk-server.min.js", "/ui/index.html"] {
         // a client that accepts gzip gets the compressed bytes as they are
-        let (status, head, gz) = server.get_with_headers(path, "Accept-Encoding: gzip, deflate\r\n");
+        let (status, head, gz) =
+            server.get_with_headers(path, "Accept-Encoding: gzip, deflate\r\n");
         assert_eq!(status, 200, "{path}");
         assert!(has(&head, "content-encoding: gzip"), "{path}: {head}");
         assert!(has(&head, "vary: accept-encoding"), "{path}: {head}");
         assert_eq!(&gz[..2], &[0x1f, 0x8b], "{path} is not gzip");
         // one that does not (or refuses it) gets the same content, decompressed
-        for refusal in ["", "Accept-Encoding: identity\r\n", "Accept-Encoding: gzip;q=0\r\n"] {
+        for refusal in [
+            "",
+            "Accept-Encoding: identity\r\n",
+            "Accept-Encoding: gzip;q=0\r\n",
+        ] {
             let (status, head, plain) = server.get_with_headers(path, refusal);
             assert_eq!(status, 200, "{path} with [{refusal}]");
-            assert!(!has(&head, "content-encoding"), "{path} with [{refusal}]: {head}");
+            assert!(
+                !has(&head, "content-encoding"),
+                "{path} with [{refusal}]: {head}"
+            );
             assert_eq!(plain, decompress(&gz), "{path} with [{refusal}]");
         }
     }
     // the type is the one of the requested name, not of the stored .gz
     let (_, head, _) = server.get_with_headers("/js/sctgdesk-server.min.js", "");
-    assert!(has(&head, "content-type: text/javascript") || has(&head, "content-type: application/javascript"), "{head}");
+    assert!(
+        has(&head, "content-type: text/javascript")
+            || has(&head, "content-type: application/javascript"),
+        "{head}"
+    );
     // a path of the single-page application falls back to the index
     let (status, head, _) = server.get_with_headers("/ui/some/page", "");
     assert_eq!(status, 200);
     assert!(has(&head, "content-type: text/html"), "{head}");
     // the source map is not embedded any more
-    assert_eq!(server.get_with_headers("/js/sctgdesk-server.min.js.map", "").0, 404);
+    assert_eq!(
+        server
+            .get_with_headers("/js/sctgdesk-server.min.js.map", "")
+            .0,
+        404
+    );
 }
