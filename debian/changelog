@@ -1,3 +1,7 @@
+rustdesk-server (1.1.16-sctg.13) UNRELEASED; urgency=medium
+
+  * security: serde_json 1.0.157 (RUSTSEC-2026-0659, -0649, -0650) and cookie 0.18.4 (RUSTSEC-2026-0594). RUSTSEC-2026-0620 (curve25519-dalek, AVX-512 backend only) cannot be fixed from this repository and is listed with its reason in .cargo/audit.toml.
+
 rustdesk-server (1.1.16-sctg.12) UNRELEASED; urgency=medium
 
   * fix issue #110 - a user could not be moved to another group: the group sent by PUT /api/user was accepted and dropped. It is now applied (an unknown group is refused with a 404, and only an administrator may change a group). An update with no field to change no longer builds an invalid SQL statement. Thanks to @Simocom-Computer for reporting this.
