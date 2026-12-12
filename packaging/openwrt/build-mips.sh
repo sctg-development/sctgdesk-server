@@ -15,6 +15,8 @@
 #   SDK, our own crates) need it. The target files in packaging/openwrt/targets/ are the builtin ones with
 #   "max-atomic-width": 64: LLVM then calls __atomic_*_8, which zig's compiler-rt implements with a lock. Their file
 #   name is the builtin triple on purpose: openssl-src and cc-rs recognise the target by its name.
+#   Their "metadata" must mirror the builtin spec: recent nightlies reject a spec whose "std" is set without
+#   "standard_library_support" ("not consistent"), which broke the CI job on the nightly of 2026-12-11.
 # - `--cfg has_std`: the build script of indexmap 1.x probes for std with the stable sysroot and wrongly builds
 #   without it when the standard library is built by cargo.
 # - No PIE: a static-pie executable crashes at start-up on MIPS (the self-relocation of musl), a fixed-address
@@ -29,6 +31,9 @@ root="$(cd "$(dirname "$0")/../.." && pwd)"
 triple="$arch-unknown-linux-musl"
 spec="$root/packaging/openwrt/targets/$triple.json"
 zig="${ZIG:-python3 -m ziglang}"
+# Name of the rustup toolchain to build with. CI installs a dated nightly (see packages.yml) and passes its name here,
+# because a dated toolchain is not called "nightly" by rustup. Locally the default name is kept.
+nightly="${RUST_NIGHTLY:-nightly}"
 bin="$(mktemp -d)"
 trap 'rm -rf "$bin"' EXIT
 
@@ -61,9 +66,9 @@ export RUSTFLAGS="--cfg has_std -Zfmt-debug=none -Zlocation-detail=none ${RUSTFL
 cd "$root"
 common=(-Zjson-target-spec -Zbuild-std=std,panic_abort --target "$spec" --release --locked --no-default-features)
 # 1. everything, position independent (the programs it links are replaced by the next step)
-cargo +nightly build "${common[@]}" --bins
+cargo +"$nightly" build "${common[@]}" --bins
 # 2. each program again, at a fixed address
 for b in hbbs hbbr rustdesk-utils; do
-  cargo +nightly rustc "${common[@]}" --bin "$b" -- -C relocation-model=static -C link-arg=-no-pie
+  cargo +"$nightly" rustc "${common[@]}" --bin "$b" -- -C relocation-model=static -C link-arg=-no-pie
 done
 ls -l "target/$triple/release/hbbs" "target/$triple/release/hbbr" "target/$triple/release/rustdesk-utils"

@@ -20,6 +20,10 @@
   "metadata": {
     "description": "MIPS Linux with musl 1.2.5",
     "host_tools": false,
+    "standard_library_support": {
+      "default": ["core", "alloc", "std"],
+      "supported": ["core", "alloc", "std"]
+    },
     "std": true,
     "tier": 3
   },

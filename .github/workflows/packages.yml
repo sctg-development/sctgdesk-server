@@ -278,9 +278,12 @@ jobs:
           "$RUNNER_TEMP/zig/bin/pip" install --quiet ziglang==0.17.1
           echo "$RUNNER_TEMP/zig/bin" >> "$GITHUB_PATH"
 
-      # tier 3 target: the standard library is built from source (-Zbuild-std)
-      - uses: dtolnay/rust-toolchain@nightly
+      # tier 3 target: the standard library is built from source (-Zbuild-std). The nightly is pinned by date: an
+      # unpinned "nightly" broke this job on 2026-12-11 (rustc rejected our target files). Bump the date deliberately,
+      # after checking that packaging/openwrt/build-mips.sh still builds with it.
+      - uses: dtolnay/rust-toolchain@e97e2d8cc328f1b50210efc529dca0028893a2d9 # v1
         with:
+          toolchain: nightly-2026-12-05
           components: rust-src
       - uses: Swatinem/rust-cache@v2
         with:
@@ -292,6 +295,8 @@ jobs:
           node-version: 20
 
       - name: Build
+        env:
+          RUST_NIGHTLY: nightly-2026-12-05
         run: packaging/openwrt/build-mips.sh ${{ matrix.arch }}
 
       - name: The binaries are static and run (QEMU)
