@@ -20,7 +20,7 @@
   "homepage": "https://github.com/sctg-development/sctgdesk-api-server#readme",
   "dependencies": {
     "@sctg/openapi-snippet": "^0.15.0",
-    "@sctg/rapidoc": "9.3.8-b"
+    "@sctg/rapidoc": "9.3.9-b"
   },
   "devDependencies": {
     "@babel/plugin-syntax-import-attributes": "^7.27.1",
