@@ -119,6 +119,15 @@ jobs:
         with:
           version: ${{ env.LLVM_VERSION }}
 
+      # subosito/flutter-action unpacks the SDK with `unzip`, which the current Windows runner image
+      # does not have. The action then exits 0 without installing flutter, and the next step fails
+      # with "flutter is not recognized". Provide unzip explicitly and expose it to later steps.
+      - name: Install unzip for the flutter action
+        shell: pwsh
+        run: |
+          choco install unzip -y --no-progress
+          Add-Content -Path $env:GITHUB_PATH -Value "C:\ProgramData\chocolatey\bin"
+
       - name: Install flutter
         uses: subosito/flutter-action@2783a3f08e1baf891508463f8c6653c258246225 # v2.12.0
         with:
@@ -459,7 +468,8 @@ jobs:
           mv "./target/release/${APP_NAME_LOW}.exe" ./Release/rustdesk.exe
           curl -fsSLJ -o ./Release/sciter.dll https://github.com/c-smile/sciter-sdk/raw/master/bin.win/x32/sciter.dll
           curl -fsSLJ -o ./usbmmidd_v2.zip https://github.com/rustdesk-org/rdev/releases/download/usbmmidd_v2/usbmmidd_v2.zip
-          unzip usbmmidd_v2.zip
+          # Expand-Archive instead of unzip: unzip is not on the Windows runner image
+          pwsh -NoProfile -Command "Expand-Archive -Force -Path usbmmidd_v2.zip -DestinationPath ."
           # the x64 deviceinstaller stays: the 32 bit exe cannot install the driver on a 64 bit system
           rm -rf ./usbmmidd_v2/deviceinstaller.exe ./usbmmidd_v2/usbmmidd.bat
           mv ./usbmmidd_v2 ./Release
