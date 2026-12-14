@@ -163,7 +163,7 @@ jobs:
       - name: Install libclang for bindgen (x86_64)
         if: ${{ matrix.job.arch == 'x86_64' }}
         env:
-          TOOLCHAIN: llvm-23.1.7-x86_64-macos
+          TOOLCHAIN: llvm-23.1.7-x86_64-macos-r3
         run: |
           base="https://github.com/sctg-development/macos-x86_64-toolchain/releases/download/${TOOLCHAIN}"
           cd "$RUNNER_TEMP"
