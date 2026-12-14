@@ -1317,7 +1317,9 @@ async fn group_delete(
         Ok(()) => Ok(()),
         Err(state::DeleteGroupError::NotFound) => Err(status::Custom(Status::NotFound, ())),
         Err(state::DeleteGroupError::NotEmpty) => Err(status::Custom(Status::Conflict, ())),
-        Err(state::DeleteGroupError::Internal) => Err(status::Custom(Status::InternalServerError, ())),
+        Err(state::DeleteGroupError::Internal) => {
+            Err(status::Custom(Status::InternalServerError, ()))
+        }
     }
 }
 
