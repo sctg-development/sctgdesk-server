@@ -160,20 +160,13 @@ jobs:
             brew install llvm
           fi
 
+      # Published action (sctg-development/macos-x86_64-toolchain@v1): downloads revision 3 of the LLVM 23.1.7
+      # libclang archive, checks its SHA-256, extracts it and exports LIBCLANG_PATH for bindgen.
       - name: Install libclang for bindgen (x86_64)
         if: ${{ matrix.job.arch == 'x86_64' }}
-        env:
-          TOOLCHAIN: llvm-23.1.7-x86_64-macos-r3
-        run: |
-          base="https://github.com/sctg-development/macos-x86_64-toolchain/releases/download/${TOOLCHAIN}"
-          cd "$RUNNER_TEMP"
-          curl -fsSL --retry 3 -o "$TOOLCHAIN.tar.gz" "$base/$TOOLCHAIN.tar.gz"
-          curl -fsSL --retry 3 -o "$TOOLCHAIN.tar.gz.sha256" "$base/$TOOLCHAIN.tar.gz.sha256"
-          # Refuse an archive that does not match the checksum published with the release.
-          shasum -a 256 -c "$TOOLCHAIN.tar.gz.sha256"
-          tar -xzf "$TOOLCHAIN.tar.gz"
-          # bindgen loads libclang through clang-sys, which reads this variable.
-          echo "LIBCLANG_PATH=$RUNNER_TEMP/$TOOLCHAIN/lib" >> "$GITHUB_ENV"
+        uses: sctg-development/macos-x86_64-toolchain@v1
+        with:
+          toolchain-version: '23.1.7'
 
       # NASM 3 is a rewrite that the multimedia libraries cannot use: 2.16 from the official release
       - name: Install NASM
