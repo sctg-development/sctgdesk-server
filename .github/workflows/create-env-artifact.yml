@@ -39,52 +39,108 @@ jobs:
           fetch-depth: 1
 
       - name: Create .env file (shared secrets from deploy-worker.yaml)
+        # Secrets go through the env block, not through the script text, so that no value is
+        # interpolated into shell code. Every value is written in single quotes: certificates,
+        # JSON and private keys contain quotes, `$` and newlines that an unquoted `KEY=value`
+        # line breaks when the file is sourced (`set -a; . .env`). An apostrophe inside a value is
+        # written as '\'' (close quote, escaped quote, reopen quote).
+        env:
+          API_SERVER: ${{ secrets.API_SERVER }}
+          APP_NAME: ${{ secrets.APP_NAME }}
+          APP_NAME_LOW: ${{ secrets.APP_NAME_LOW }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          AWS_S3_BUCKET: ${{ secrets.AWS_S3_BUCKET }}
+          AWS_S3_ENDPOINT: ${{ secrets.AWS_S3_ENDPOINT }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          AZURE_TRANSLATOR_KEY: ${{ secrets.AZURE_TRANSLATOR_KEY }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_AIG_TOKEN: ${{ secrets.CLOUDFLARE_AIG_TOKEN }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_PROJECT_NAME: ${{ secrets.CLOUDFLARE_PROJECT_NAME }}
+          CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
+          CRYPTOKEN: ${{ secrets.CRYPTOKEN }}
+          DOCKER_IMAGE: ${{ secrets.DOCKER_IMAGE }}
+          DOCKER_IMAGE_CLASSIC: ${{ secrets.DOCKER_IMAGE_CLASSIC }}
+          DOCKER_PASSWORD: ${{ secrets.DOCKER_PASSWORD }}
+          DOCKER_USERNAME: ${{ secrets.DOCKER_USERNAME }}
+          IOS_BUNDLE_ID: ${{ secrets.IOS_BUNDLE_ID }}
+          IOS_DISTRIBUTION_PROFILE: ${{ secrets.IOS_DISTRIBUTION_PROFILE }}
+          MACOS2_P12_BASE64: ${{ secrets.MACOS2_P12_BASE64 }}
+          MACOS3_P12_BASE64: ${{ secrets.MACOS3_P12_BASE64 }}
+          MACOS_CODESIGN_IDENTITY: ${{ secrets.MACOS_CODESIGN_IDENTITY }}
+          MACOS_NOTARIZE_JSON: ${{ secrets.MACOS_NOTARIZE_JSON }}
+          MACOS_P12_BASE64: ${{ secrets.MACOS_P12_BASE64 }}
+          MACOS_P12_PASSWORD: ${{ secrets.MACOS_P12_PASSWORD }}
+          MOBILE_PROVISION_PROFILE: ${{ secrets.MOBILE_PROVISION_PROFILE }}
+          ORG_NAME: ${{ secrets.ORG_NAME }}
+          RENDEZVOUS_SERVER: ${{ secrets.RENDEZVOUS_SERVER }}
+          REPO_APK_PRIVATE_KEY: ${{ secrets.REPO_APK_PRIVATE_KEY }}
+          REPO_GPG_PASSPHRASE: ${{ secrets.REPO_GPG_PASSPHRASE }}
+          REPO_GPG_PRIVATE_KEY: ${{ secrets.REPO_GPG_PRIVATE_KEY }}
+          RS_PUB_KEY: ${{ secrets.RS_PUB_KEY }}
+          WINGET_TOKEN: ${{ secrets.WINGET_TOKEN }}
+          AI_JSON_CRYPTOKEN: ${{ secrets.AI_JSON_CRYPTOKEN }}
+          COHERE_API_KEYS: ${{ secrets.COHERE_API_KEYS }}
+          GEMINI_API_KEYS: ${{ secrets.GEMINI_API_KEYS }}
+          MISTRAL_API_KEYS: ${{ secrets.MISTRAL_API_KEYS }}
+          NPMJS_TOKEN: ${{ secrets.NPMJS_TOKEN }}
+          OPENROUTER_API_KEYS: ${{ secrets.OPENROUTER_API_KEYS }}
+          OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.OP_SERVICE_ACCOUNT_TOKEN }}
+          TURBO_TEAM: ${{ secrets.TURBO_TEAM }}
+          TURBO_TOKEN: ${{ secrets.TURBO_TOKEN }}
         run: |
-          echo "API_SERVER=${{ secrets.API_SERVER }}" >> .env
-          echo "APP_NAME=${{ secrets.APP_NAME }}" >> .env
-          echo "APP_NAME_LOW=${{ secrets.APP_NAME_LOW }}" >> .env
-          echo "AWS_ACCESS_KEY_ID=${{ secrets.AWS_ACCESS_KEY_ID }}" >> .env
-          echo "AWS_S3_BUCKET=${{ secrets.AWS_S3_BUCKET }}" >> .env
-          echo "AWS_S3_ENDPOINT=${{ secrets.AWS_S3_ENDPOINT }}" >> .env
-          echo "AWS_SECRET_ACCESS_KEY=${{ secrets.AWS_SECRET_ACCESS_KEY }}" >> .env
-          echo "AZURE_TRANSLATOR_KEY=${{ secrets.AZURE_TRANSLATOR_KEY }}" >> .env
-          echo "CLOUDFLARE_ACCOUNT_ID=${{ secrets.CLOUDFLARE_ACCOUNT_ID }}" >> .env
-          echo "CLOUDFLARE_AIG_TOKEN=${{ secrets.CLOUDFLARE_AIG_TOKEN }}" >> .env
-          echo "CLOUDFLARE_API_TOKEN=${{ secrets.CLOUDFLARE_API_TOKEN }}" >> .env
-          echo "CLOUDFLARE_PROJECT_NAME=${{ secrets.CLOUDFLARE_PROJECT_NAME }}" >> .env
-          echo "CODECOV_TOKEN=${{ secrets.CODECOV_TOKEN }}" >> .env
-          echo "CRYPTOKEN=${{ secrets.CRYPTOKEN }}" >> .env
-          echo "DOCKER_IMAGE=${{ secrets.DOCKER_IMAGE }}" >> .env
-          echo "DOCKER_IMAGE_CLASSIC=${{ secrets.DOCKER_IMAGE_CLASSIC }}" >> .env
-          echo "DOCKER_PASSWORD=${{ secrets.DOCKER_PASSWORD }}" >> .env
-          echo "DOCKER_USERNAME=${{ secrets.DOCKER_USERNAME }}" >> .env
-          echo "IOS_BUNDLE_ID=${{ secrets.IOS_BUNDLE_ID }}" >> .env
-          echo "IOS_DISTRIBUTION_PROFILE=${{ secrets.IOS_DISTRIBUTION_PROFILE }}" >> .env
-          echo "MACOS2_P12_BASE64=${{ secrets.MACOS2_P12_BASE64 }}" >> .env
-          echo "MACOS3_P12_BASE64=${{ secrets.MACOS3_P12_BASE64 }}" >> .env
-          echo "MACOS_CODESIGN_IDENTITY=${{ secrets.MACOS_CODESIGN_IDENTITY }}" >> .env
-          echo "MACOS_NOTARIZE_JSON=${{ secrets.MACOS_NOTARIZE_JSON }}" >> .env
-          echo "MACOS_P12_BASE64=${{ secrets.MACOS_P12_BASE64 }}" >> .env
-          echo "MACOS_P12_PASSWORD=${{ secrets.MACOS_P12_PASSWORD }}" >> .env
-          echo "MOBILE_PROVISION_PROFILE=${{ secrets.MOBILE_PROVISION_PROFILE }}" >> .env
-          echo "ORG_NAME=${{ secrets.ORG_NAME }}" >> .env
-          echo "RENDEZVOUS_SERVER=${{ secrets.RENDEZVOUS_SERVER }}" >> .env
-          echo "REPO_APK_PRIVATE_KEY=${{ secrets.REPO_APK_PRIVATE_KEY }}" >> .env
-          echo "REPO_GPG_PASSPHRASE=${{ secrets.REPO_GPG_PASSPHRASE }}" >> .env
-          echo "REPO_GPG_PRIVATE_KEY=${{ secrets.REPO_GPG_PRIVATE_KEY }}" >> .env
-          echo "RS_PUB_KEY=${{ secrets.RS_PUB_KEY }}" >> .env
-          echo "WINGET_TOKEN=${{ secrets.WINGET_TOKEN }}" >> .env
-
-          # Secrets d'organisation également accessibles
-          echo "AI_JSON_CRYPTOKEN=${{ secrets.AI_JSON_CRYPTOKEN }}" >> .env
-          echo "COHERE_API_KEYS=${{ secrets.COHERE_API_KEYS }}" >> .env
-          echo "GEMINI_API_KEYS=${{ secrets.GEMINI_API_KEYS }}" >> .env
-          echo "MISTRAL_API_KEYS=${{ secrets.MISTRAL_API_KEYS }}" >> .env
-          echo "NPMJS_TOKEN=${{ secrets.NPMJS_TOKEN }}" >> .env
-          echo "OPENROUTER_API_KEYS=${{ secrets.OPENROUTER_API_KEYS }}" >> .env
-          echo "OP_SERVICE_ACCOUNT_TOKEN=${{ secrets.OP_SERVICE_ACCOUNT_TOKEN }}" >> .env
-          echo "TURBO_TEAM=${{ secrets.TURBO_TEAM }}" >> .env
-          echo "TURBO_TOKEN=${{ secrets.TURBO_TOKEN }}" >> .env          
+          write_env() {
+            local value="${!1}" close="'\\''"
+            value="${value//\'/$close}"
+            printf "%s='%s'\n" "$1" "$value" >> .env
+          }
+          for name in \
+            API_SERVER \
+            APP_NAME \
+            APP_NAME_LOW \
+            AWS_ACCESS_KEY_ID \
+            AWS_S3_BUCKET \
+            AWS_S3_ENDPOINT \
+            AWS_SECRET_ACCESS_KEY \
+            AZURE_TRANSLATOR_KEY \
+            CLOUDFLARE_ACCOUNT_ID \
+            CLOUDFLARE_AIG_TOKEN \
+            CLOUDFLARE_API_TOKEN \
+            CLOUDFLARE_PROJECT_NAME \
+            CODECOV_TOKEN \
+            CRYPTOKEN \
+            DOCKER_IMAGE \
+            DOCKER_IMAGE_CLASSIC \
+            DOCKER_PASSWORD \
+            DOCKER_USERNAME \
+            IOS_BUNDLE_ID \
+            IOS_DISTRIBUTION_PROFILE \
+            MACOS2_P12_BASE64 \
+            MACOS3_P12_BASE64 \
+            MACOS_CODESIGN_IDENTITY \
+            MACOS_NOTARIZE_JSON \
+            MACOS_P12_BASE64 \
+            MACOS_P12_PASSWORD \
+            MOBILE_PROVISION_PROFILE \
+            ORG_NAME \
+            RENDEZVOUS_SERVER \
+            REPO_APK_PRIVATE_KEY \
+            REPO_GPG_PASSPHRASE \
+            REPO_GPG_PRIVATE_KEY \
+            RS_PUB_KEY \
+            WINGET_TOKEN \
+            AI_JSON_CRYPTOKEN \
+            COHERE_API_KEYS \
+            GEMINI_API_KEYS \
+            MISTRAL_API_KEYS \
+            NPMJS_TOKEN \
+            OPENROUTER_API_KEYS \
+            OP_SERVICE_ACCOUNT_TOKEN \
+            TURBO_TEAM \
+            TURBO_TOKEN
+          do
+            write_env "$name"
+          done
 
       - name: Create encrypted artifact with .env
         run: |
