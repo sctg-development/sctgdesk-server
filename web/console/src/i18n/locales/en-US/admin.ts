@@ -47,6 +47,8 @@ export default {
       "update": "Update group",
       "name": "Group name",
       "confirmDelete": "Are you sure you want to delete this group?",
+      "notEmpty": "This group still has users: move them to another group before deleting it.",
+      "deleteFailed": "Failed to delete the group.",
       "canConnectTo": "Can connect to",
       "canBeReachedBy": "Can be reached by"
     },

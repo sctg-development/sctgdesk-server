@@ -1294,22 +1294,31 @@ async fn group_update(
 ///
 /// ## Parameters
 ///
-/// - `guid`: The GUID of the group to retrieve.
+/// - `guid`: The GUID of the group to delete. The request has no body.
 ///
 /// ## Returns
 ///
+/// An empty answer with status 200 when the group is deleted.
+///
+/// ## Errors
+///
+/// - 404 when no group has this GUID.
+/// - 409 when users still belong to the group: move them to another group first.
 #[openapi(tag = "group")]
-#[delete("/api/group/<guid>", format = "application/json", data = "<request>")]
+#[delete("/api/group/<guid>")]
 async fn group_delete(
     state: &State<ApiState>,
     _user: AuthenticatedAdmin,
-    request: Json<Vec<String>>,
     guid: &str,
-) -> Result<(), status::Unauthorized<()>> {
+) -> Result<(), status::Custom<()>> {
     log::debug!("group_delete");
     state.check_maintenance().await;
-    let _res = state.delete_group(guid).await;
-    Ok(())
+    match state.delete_group(guid).await {
+        Ok(()) => Ok(()),
+        Err(state::DeleteGroupError::NotFound) => Err(status::Custom(Status::NotFound, ())),
+        Err(state::DeleteGroupError::NotEmpty) => Err(status::Custom(Status::Conflict, ())),
+        Err(state::DeleteGroupError::Internal) => Err(status::Custom(Status::InternalServerError, ())),
+    }
 }
 
 /// # Get Peers

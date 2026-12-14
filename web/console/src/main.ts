@@ -15,6 +15,7 @@ import { useUserStore } from '@/stores/sctgDeskStore';
 import '@/index.css'
 import { RouteLocationNormalized } from 'vue-router'
 import { useVersionsStore } from '@/stores/versionsStore';
+import { installSessionExpiryHandler, restoreSession } from '@/utilities/session';
 
 /**
  * The routes of the application.
@@ -76,9 +77,11 @@ const pinia = createPinia()
 /**
  * The application instance.
  */
-createApp(App).use(router)
-    .use(pinia)
-    .mount('#app')
+const app = createApp(App).use(pinia)
+// The session must be back in the store before the router performs its first navigation (see the guard above).
+restoreSession()
+installSessionExpiryHandler(router)
+app.use(router).mount('#app')
 addJsonLD();
 
 /**

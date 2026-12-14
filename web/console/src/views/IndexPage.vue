@@ -180,6 +180,7 @@ import GroupsCard from '@/components/GroupsCard.vue';
 import AccessibleAddressBooks from '@/components/AccessibleAddressBooks.vue';
 import ConnectionsCard from '@/components/ConnectionsCard.vue';
 import BackupCard from '@/components/BackupCard.vue';
+import { endSession } from '@/utilities/session';
 const userStore = useUserStore();
 const router = useRouter();
 const profileStore = useProfileStore();
@@ -287,9 +288,7 @@ function logout(): void {
   const loginApi = new LoginApi(userStore.api_configuration);
   loginApi.logout({ id: userStore.user.name, uuid: "" }).then((response) => {
     if (response.status == 200) {
-      userStore.user = null;
-      userStore.api_configuration = null;
-      profileStore.reset();
+      endSession();
       router.push({ name: 'login' });
     }
   }).catch((error) => {

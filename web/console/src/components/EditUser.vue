@@ -101,21 +101,33 @@ const props = withDefaults(defineProps<{
         uuid: ''
     })
 
-onMounted(() => {
-    groupApi.groups(1, 4294967295).then((response) => {
-        groups.value = response.data.data;
+/**
+ * Loads the group list and the user together, then selects the user's own group.
+ *
+ * The two requests used to run independently, and the group list handler always reset the selection to the first
+ * group. When it answered after the user request, the dialog showed "Default" whatever the real group was, and
+ * saving any other field (a password, a note...) silently moved the user back to that group (issue #110).
+ * Waiting for both answers makes the result independent of the network order.
+ */
+onMounted(async () => {
+    const [groupsResponse, userRows] = await Promise.all([
+        groupApi.groups(1, 4294967295),
+        getUser(props.username),
+    ]);
+    groups.value = groupsResponse.data.data;
+    // The name filter is a SQL LIKE ("_" and "%" are wildcards), so pick the row by guid instead of trusting [0].
+    const row = userRows.find((u) => u.guid === props.uuid) ?? userRows[0];
+    if (row) {
+        name.value = row.name;
+        email.value = row.email;
+        is_admin.value = row.is_admin;
+        note.value = row.note;
+        grp.value = row.group_name;
+    }
+    // Fall back to the first group only when the user's group is unknown, so that the <select> is never empty.
+    if (!groups.value.some((g) => g.name === grp.value) && groups.value.length > 0) {
         grp.value = groups.value[0].name;
-    });
-    getUser(props.username).then((data) => {
-        console.log(data);
-        if (data.length > 0) {
-            name.value = data[0].name;
-            email.value = data[0].email;
-            is_admin.value = data[0].is_admin;
-            note.value = data[0].note;
-            grp.value = data[0].group_name;
-        }
-    });
+    }
 });
 
 /**
@@ -142,12 +154,16 @@ function updateUser(): void {
     const userApi = new UserApi(userStore.api_configuration);
     userApi.userUpdate(user_request).then((response) => {
         if (response.status == 200 && response.data.msg == "success") {
-            console.log("User update successfully");
+            // tell the parent to reload the list before closing, otherwise it keeps showing the old values
+            emit('user_updated');
             closeModal();
         }
         else {
             alert(t('admin.users.updateFailed'));
         }
+    }).catch(() => {
+        // the API answers with an HTTP error (e.g. 404 for an unknown group): the modal stays open to retry
+        alert(t('admin.users.updateFailed'));
     });
 }
 
@@ -157,7 +173,6 @@ function updateUser(): void {
  * @return {Promise<UserListResponse[]>} A promise that resolves to the list of users.
  */
 function getUser(username: string): Promise<UserListResponse[]> {
-    console.log(`getUser: ${username}`);
     const userApi = new UserApi(userStore.api_configuration);
     return new Promise<UserListResponse[]>((resolve, reject) => {
         userApi.users(1, 4294967295, undefined, username).then((response) => {

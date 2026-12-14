@@ -38,6 +38,10 @@ This website use:
                                     </th>
                                     <th
                                         class="w-1/6 min-w-[160px] border-r border-transparent py-4 px-3 text-lg font-medium text-white lg:py-7 lg:px-4">
+                                        {{ t('admin.fields.group') }}
+                                    </th>
+                                    <th
+                                        class="w-1/6 min-w-[160px] border-r border-transparent py-4 px-3 text-lg font-medium text-white lg:py-7 lg:px-4">
                                         {{ t('admin.fields.note') }}
                                     </th>
                                     <th>
@@ -95,6 +99,10 @@ This website use:
                                         class="text-dark border-b border-[#E8E8E8] bg-[#F3F6FF] dark:bg-dark-3 dark:border-dark dark:text-dark-7 py-5 px-2 text-center text-base font-medium">
                                         {{ user.is_admin ? t('common.yes') : t('common.no') }}
                                     </td>
+                                    <td data-testid="user-group"
+                                        class="text-dark border-b border-[#E8E8E8] bg-white dark:bg-dark-3 dark:border-dark dark:text-dark-7 py-5 px-2 text-center text-base font-medium">
+                                        {{ user.group_name }}
+                                    </td>
                                     <td
                                         class="text-dark border-b border-[#E8E8E8] bg-white dark:bg-dark-3 dark:border-dark dark:text-dark-7 py-5 px-2 text-center text-base font-medium">
                                         {{ user.note }}
@@ -123,7 +131,8 @@ This website use:
     </section>
     <!-- ====== Table Section End -->
     <AddUser @add_user_close="toggle_add_user" @user_added="refresh_users" v-if="bModalAddUser" />
-    <EditUser v-if="bModalEditUser" @update_user_close="toggle_edit_user" :username="editUserName"
+    <EditUser v-if="bModalEditUser" @update_user_close="close_edit_user" @user_updated="refresh_users"
+        :username="editUserName"
         :uuid="editUserUuid" />
 </template>
 <script setup lang="ts">
@@ -175,7 +184,16 @@ function toggle_edit_user(username?: string, uuid?: string): void {
     editUserUuid.value = uuid || "";
     console.log(`Edit user: ${editUserName.value} (${editUserUuid.value})`)
     bModalEditUser.value = !bModalEditUser.value;
-    refresh_users();
+}
+
+/**
+ * Closes the edit-user modal (Cancel button, Escape key or click outside). The list is not refreshed here: nothing
+ * was saved. A successful save emits `user_updated`, which refreshes the list.
+ *
+ * @return {void}
+ */
+function close_edit_user(): void {
+    bModalEditUser.value = false;
 }
 
 /**
