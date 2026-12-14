@@ -149,10 +149,31 @@ jobs:
           mv apple-codesign-0.22.0-macos-universal/rcodesign /usr/local/bin
           popd
 
+      # Homebrew has no Intel bottle for LLVM: on an Intel runner `brew install llvm` compiles it from source
+      # for hours and the job reaches its 6 hour limit. The Intel job takes libclang from a prebuilt release
+      # instead (see the README of sctg-development/macos-x86_64-toolchain). arm64 keeps the Homebrew bottle.
       - name: Install build runtime
         run: |
-          brew install llvm create-dmg
+          brew install create-dmg
           command -v pkg-config || brew install pkg-config
+          if [ "${{ matrix.job.arch }}" = "aarch64" ]; then
+            brew install llvm
+          fi
+
+      - name: Install libclang for bindgen (x86_64)
+        if: ${{ matrix.job.arch == 'x86_64' }}
+        env:
+          TOOLCHAIN: llvm-23.1.7-x86_64-macos
+        run: |
+          base="https://github.com/sctg-development/macos-x86_64-toolchain/releases/download/${TOOLCHAIN}"
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 3 -o "$TOOLCHAIN.tar.gz" "$base/$TOOLCHAIN.tar.gz"
+          curl -fsSL --retry 3 -o "$TOOLCHAIN.tar.gz.sha256" "$base/$TOOLCHAIN.tar.gz.sha256"
+          # Refuse an archive that does not match the checksum published with the release.
+          shasum -a 256 -c "$TOOLCHAIN.tar.gz.sha256"
+          tar -xzf "$TOOLCHAIN.tar.gz"
+          # bindgen loads libclang through clang-sys, which reads this variable.
+          echo "LIBCLANG_PATH=$RUNNER_TEMP/$TOOLCHAIN/lib" >> "$GITHUB_ENV"
 
       # NASM 3 is a rewrite that the multimedia libraries cannot use: 2.16 from the official release
       - name: Install NASM
