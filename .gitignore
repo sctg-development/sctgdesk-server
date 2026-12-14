@@ -17,3 +17,4 @@ data
 /crates/api-oauth2/oauth2.toml
 /client/work/
 secret_key.txt
+.env.local
