@@ -84,6 +84,7 @@ import { useProfileStore } from '@/stores/profileStore';
 import { LoginApi, Configuration } from '@/api';
 import { useVersionsStore } from '@/stores/versionsStore';
 import { basePath } from '@/utilities/api';
+import { saveSession } from '@/utilities/session';
 
 const serverVersion = ref("");
 
@@ -132,6 +133,7 @@ function handleLogin(e: SubmitEvent): void {
             userStore.user = data.user;
             userStore.api_configuration = configuration;
             userStore.api_configuration.accessToken = data.access_token as any;
+            saveSession();
             useProfileStore().load().finally(() => router.push({ name: 'index' }));
         } else {
             console.log(response.data);
@@ -347,6 +349,7 @@ function oidcAuth_step2(): Promise<boolean> {
                 };
                 userStore.api_configuration = configuration;
                 userStore.api_configuration.accessToken = response.data.access_token;
+                saveSession();
                 resolve(true);
             } else {
                 resolve(false);

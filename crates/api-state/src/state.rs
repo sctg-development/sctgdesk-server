@@ -794,7 +794,8 @@ impl ApiState {
         self.db.get_group(guid).await
     }
 
-    pub async fn delete_group(&self, guid: &str) -> Option<()> {
+    /// Deletes a group, see [`crate::database::DeleteGroupError`] for the reasons it may be kept.
+    pub async fn delete_group(&self, guid: &str) -> Result<(), crate::database::DeleteGroupError> {
         self.db.delete_group(guid).await
     }
 

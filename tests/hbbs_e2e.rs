@@ -1334,3 +1334,57 @@ async fn the_embedded_assets_are_served_with_or_without_gzip() {
         404
     );
 }
+
+/// A group is deleted with a body-less DELETE (what a browser sends), an unknown group is a 404 and a group that
+/// still has users is a 409: deleting it would leave those users pointing at a group that no longer exists.
+#[hbb_common::tokio::test(crate = "hbb_common::tokio")]
+async fn a_group_is_deleted_only_when_it_has_no_user() {
+    let _lock = ONE_SERVER_AT_A_TIME
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let server = Server::start(&[], &[]);
+    let admin = login(&server, "admin", "Hello,world!", "ADMIN");
+    let group = r#"{"name":"grpDel","note":"","allowed_outgoings":[],"allowed_incomings":[]}"#;
+    assert_eq!(
+        server.http("POST", "/api/group", Some(&admin), group).0,
+        200
+    );
+    let guid_of = |path: &str, name: &str| -> String {
+        let (status, list) = server.http("GET", path, Some(&admin), "");
+        assert_eq!(status, 200, "{list}");
+        json(&list)["data"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|g| g["name"] == name)
+            .unwrap_or_else(|| panic!("no {name}: {list}"))["guid"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    let group_guid = guid_of("/api/groups?current=1&pageSize=100", "grpDel");
+    let body = r#"{"name":"bob","password":"pw-bob-12345","confirm-password":"pw-bob-12345","email":"bob@x.org","is_admin":false,"group_name":"grpDel"}"#;
+    assert_eq!(server.http("POST", "/api/user", Some(&admin), body).0, 200);
+
+    let path = format!("/api/group/{group_guid}");
+    // a group with a member is kept
+    assert_eq!(server.delete_like_a_browser(&path, Some(&admin)), 409);
+    // an anonymous caller cannot delete anything
+    assert_ne!(server.delete_like_a_browser(&path, None), 200);
+
+    // once its member left, it can go; the second attempt finds nothing
+    let bob = guid_of("/api/users?current=1&pageSize=100", "bob");
+    let (status, answer) = server.http(
+        "PUT",
+        "/api/user",
+        Some(&admin),
+        &format!(r#"{{"uuid":"{bob}","group_name":"Default"}}"#),
+    );
+    assert_eq!(status, 200, "{answer}");
+    assert_eq!(server.delete_like_a_browser(&path, Some(&admin)), 200);
+    assert_eq!(server.delete_like_a_browser(&path, Some(&admin)), 404);
+    assert_eq!(
+        server.delete_like_a_browser("/api/group/not-a-guid", Some(&admin)),
+        404
+    );
+}

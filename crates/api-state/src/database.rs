@@ -40,6 +40,17 @@ use base64::prelude::{Engine as _, BASE64_STANDARD};
 
 use uuid::Uuid;
 
+/// Why [`Database::delete_group`] kept a group. The API maps them to 404, 409 and 500.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DeleteGroupError {
+    /// The guid is malformed or names no group.
+    NotFound,
+    /// Users still belong to the group; they must be moved first.
+    NotEmpty,
+    /// The database failed (details are logged).
+    Internal,
+}
+
 pub struct Database {
     pub(crate) pool: SqlitePool,
 }
@@ -1878,34 +1889,54 @@ impl Database {
     ///
     /// # Returns
     ///
-    /// Option<()>
-    pub async fn delete_group(&self, guid: &str) -> Option<()> {
-        let mut conn = self.pool.acquire().await.unwrap();
-        let group_guid = Uuid::parse_str(guid);
-        if group_guid.is_err() {
-            log::error!("delete_group error: {:?}", group_guid);
-            return None;
-        }
-        let group_guid = group_guid.unwrap().as_bytes().to_vec();
+    /// `Ok(())` when the group is gone, otherwise why it was kept (see [`DeleteGroupError`]). A group that still
+    /// has users is never deleted: they would keep a reference to a group that no longer exists.
+    pub async fn delete_group(&self, guid: &str) -> Result<(), DeleteGroupError> {
+        let group_guid = Uuid::parse_str(guid).map_err(|_| DeleteGroupError::NotFound)?;
+        let group_guid = group_guid.as_bytes().to_vec();
+        let mut conn = self.pool.acquire().await.map_err(|e| {
+            log::error!("delete_group error: {:?}", e);
+            DeleteGroupError::Internal
+        })?;
 
-        let res = sqlx::query!(
-            r#"
-            DELETE FROM grp WHERE guid = ?
-        "#,
-            group_guid
-        )
-        .execute(&mut *conn)
-        .await;
-        if res.is_err() {
-            log::error!("delete_group error: {:?}", res);
-            return None;
+        let exists = sqlx::query("SELECT 1 FROM grp WHERE guid = ?")
+            .bind(&group_guid)
+            .fetch_optional(&mut *conn)
+            .await
+            .map_err(|e| {
+                log::error!("delete_group error: {:?}", e);
+                DeleteGroupError::Internal
+            })?;
+        if exists.is_none() {
+            return Err(DeleteGroupError::NotFound);
         }
+        let members: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM user WHERE grp = ?")
+            .bind(&group_guid)
+            .fetch_one(&mut *conn)
+            .await
+            .map_err(|e| {
+                log::error!("delete_group error: {:?}", e);
+                DeleteGroupError::Internal
+            })?;
+        if members > 0 {
+            return Err(DeleteGroupError::NotEmpty);
+        }
+
+        sqlx::query("DELETE FROM grp WHERE guid = ?")
+            .bind(&group_guid)
+            .execute(&mut *conn)
+            .await
+            .map_err(|e| {
+                log::error!("delete_group error: {:?}", e);
+                DeleteGroupError::Internal
+            })?;
+        // best effort: a leftover access rule between deleted groups is harmless
         let _ = sqlx::query("DELETE FROM grp_access WHERE src = ? OR dst = ?")
             .bind(&group_guid)
             .bind(&group_guid)
             .execute(&mut *conn)
             .await;
-        Some(())
+        Ok(())
     }
 
     /// Create a shared address book for a group with one default rule for its owner

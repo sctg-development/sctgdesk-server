@@ -1,14 +1,15 @@
 {
   "name": "sctgdesk-api-server-webconsole",
   "private": false,
-  "version": "1.1.16-sctg.13",
+  "version": "1.1.16-sctg.14",
   "type": "module",
   "scripts": {
     "preview": "vite preview",
     "create-cert": "openssl req -x509 -newkey rsa:4096 -keyout localhost.key -out localhost.pem -sha256 -nodes -days 365",
     "devserver": "npx nodemon -V -w ./src -e js,vue,ts,css,html --exec 'npm run build && node devserver.js'",
     "dev": "vite",
-    "build": "vite build && gulp licenses"
+    "build": "vite build && gulp licenses",
+    "e2e": "playwright test"
   },
   "dependencies": {
     "@headlessui/vue": "^1.7.23",
@@ -25,6 +26,7 @@
     "vue-router": "^5.7.1"
   },
   "devDependencies": {
+    "@playwright/test": "^1.66.0",
     "@tailwindcss/forms": "^0.5.11",
     "@tailwindcss/postcss": "^4.3.5",
     "@tailwindcss/typography": "^0.5.20",

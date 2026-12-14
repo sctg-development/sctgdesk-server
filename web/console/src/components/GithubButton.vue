@@ -109,6 +109,11 @@ async function getStargazersPage(owner: string, repo: string, page: number): Pro
             'X-GitHub-Api-Version': '2022-11-28'
         }
     });
+    // On an error (typically HTTP 403 when the anonymous rate limit of the GitHub API is exhausted) the body is an
+    // object `{ message }`, not an array: spreading it later raised an uncaught "Spread syntax" error in the console.
+    if (!response.ok) {
+        throw new Error(`GitHub API answered HTTP ${response.status}`);
+    }
     const githubUsers: GitHubUsers = await response.json();
     const isNotLastPage = response.headers.get('Link')?.toLowerCase().includes('rel="next"') ?? true; // if there is no 'next' link, then it is the last page
     return { users: githubUsers, isLastPage: !isNotLastPage } as StargazersResponse;
@@ -144,6 +149,9 @@ async function fetchAllStargazers(owner: string, repo: string): Promise<GitHubUs
 onMounted(() => {
     fetchAllStargazers(props.owner, props.repo).then((allUsers) => {
         users.value = allUsers;
+    }).catch((error) => {
+        // The stargazers are decoration: without them the button is simply not displayed.
+        console.warn('GitHub stargazers not available', error);
     });
 });
 </script>

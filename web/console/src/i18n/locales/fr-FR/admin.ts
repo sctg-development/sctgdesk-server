@@ -47,6 +47,8 @@ export default {
       "update": "Mettre à jour le groupe",
       "name": "Nom du groupe",
       "confirmDelete": "Voulez-vous vraiment supprimer ce groupe ?",
+      "notEmpty": "Ce groupe contient encore des utilisateurs : déplacez-les vers un autre groupe avant de le supprimer.",
+      "deleteFailed": "Échec de la suppression du groupe.",
       "canConnectTo": "Peut se connecter à",
       "canBeReachedBy": "Peut être joint par"
     },

@@ -97,7 +97,7 @@ This website use:
     <!-- ====== Table Section End -->
     <AddGroup v-if="bModalAddGroup" @add_group_close="toggle_add_group"
         @group_added="refresh_groups(); bModalAddGroup = false" />
-    <EditGroup v-if="bModalEditGroup" @edit_group_close="toggle_edit_group"
+    <EditGroup v-if="bModalEditGroup" @update_group_close="bModalEditGroup = false"
         @group_updated="refresh_groups(); bModalEditGroup = false" :uuid="uuid" />
 </template>
 <script setup lang="ts">
@@ -140,7 +140,11 @@ function refresh_groups(): void {
 function delete_group(groupGuid: string): void {
     if (confirm(t('admin.groups.confirmDelete'))) {
         const groupApi = new GroupApi(useUserStore().api_configuration);
-        groupApi.groupDelete([], groupGuid).then(() => {
+        groupApi.groupDelete(groupGuid).then(() => {
+            refresh_groups();
+        }).catch((error) => {
+            // 409: users still belong to the group; 404: it was already deleted by someone else
+            alert(error?.response?.status === 409 ? t('admin.groups.notEmpty') : t('admin.groups.deleteFailed'));
             refresh_groups();
         });
     }
