@@ -1,3 +1,10 @@
+rustdesk-server (1.1.16-sctg.14) UNRELEASED; urgency=medium
+
+  * fix issue #110 (follow-up) - web console: the edit-user dialog could show the first group instead of the user's own (the group list answered after the user) and saving another field then moved the user back to it. Both answers are now awaited, the user list is reloaded after a save and has a Group column. Cancel of the edit-group dialog did nothing (event name mismatch).
+  * web console: the sign-in survives a page reload (token kept in sessionStorage, dropped on sign out, or when the server rejects it). An unavailable GitHub API no longer raises an uncaught error.
+  * api: DELETE /api/group/<guid> no longer needs a request body, answers 404 for an unknown group and 409 (instead of a silent 200) while users still belong to it.
+  * tests: Playwright end-to-end tests of the web console (web/console/e2e, see docs/testing.md).
+
 rustdesk-server (1.1.16-sctg.13) UNRELEASED; urgency=medium
 
   * security: serde_json 1.0.157 (RUSTSEC-2026-0659, -0649, -0650) and cookie 0.18.4 (RUSTSEC-2026-0594). RUSTSEC-2026-0620 (curve25519-dalek, AVX-512 backend only) cannot be fixed from this repository and is listed with its reason in .cargo/audit.toml.

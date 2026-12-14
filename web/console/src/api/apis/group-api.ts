@@ -83,16 +83,11 @@ export const GroupApiAxiosParamCreator = function (configuration?: Configuration
         /**
          * This function is an API endpoint that allows an authenticated admin to delete a group. It is tagged with \"group\" for OpenAPI documentation.  ## Parameters  - `guid`: The GUID of the group to retrieve.  ## Returns
          * @summary Delete a group
-         * @param {Array<string>} body 
          * @param {string} guid 
          * @param {*} [options] Override http request option.
          * @throws {RequiredError}
          */
-        groupDelete: async (body: Array<string>, guid: string, options: AxiosRequestConfig = {}): Promise<RequestArgs> => {
-            // verify required parameter 'body' is not null or undefined
-            if (body === null || body === undefined) {
-                throw new RequiredError('body','Required parameter body was null or undefined when calling groupDelete.');
-            }
+        groupDelete: async (guid: string, options: AxiosRequestConfig = {}): Promise<RequestArgs> => {
             // verify required parameter 'guid' is not null or undefined
             if (guid === null || guid === undefined) {
                 throw new RequiredError('guid','Required parameter guid was null or undefined when calling groupDelete.');
@@ -118,8 +113,6 @@ export const GroupApiAxiosParamCreator = function (configuration?: Configuration
                 localVarHeaderParameter["Authorization"] = "Bearer " + accessToken;
             }
 
-            localVarHeaderParameter['Content-Type'] = 'application/json';
-
             const query = new URLSearchParams(localVarUrlObj.search);
             for (const key in localVarQueryParameter) {
                 query.set(key, localVarQueryParameter[key]);
@@ -130,8 +123,6 @@ export const GroupApiAxiosParamCreator = function (configuration?: Configuration
             localVarUrlObj.search = (new URLSearchParams(query)).toString();
             let headersFromBaseOptions = baseOptions && baseOptions.headers ? baseOptions.headers : {};
             localVarRequestOptions.headers = {...localVarHeaderParameter, ...headersFromBaseOptions, ...options.headers};
-            const needsSerialization = (typeof body !== "string") || localVarRequestOptions.headers['Content-Type'] === 'application/json';
-            localVarRequestOptions.data =  needsSerialization ? JSON.stringify(body !== undefined ? body : {}) : (body || "");
 
             return {
                 url: localVarUrlObj.pathname + localVarUrlObj.search + localVarUrlObj.hash,
@@ -331,8 +322,8 @@ export const GroupApiFp = function(configuration?: Configuration) {
          * @param {*} [options] Override http request option.
          * @throws {RequiredError}
          */
-        async groupDelete(body: Array<string>, guid: string, options?: AxiosRequestConfig): Promise<(axios?: AxiosInstance, basePath?: string) => Promise<AxiosResponse<void>>> {
-            const localVarAxiosArgs = await GroupApiAxiosParamCreator(configuration).groupDelete(body, guid, options);
+        async groupDelete(guid: string, options?: AxiosRequestConfig): Promise<(axios?: AxiosInstance, basePath?: string) => Promise<AxiosResponse<void>>> {
+            const localVarAxiosArgs = await GroupApiAxiosParamCreator(configuration).groupDelete(guid, options);
             return (axios: AxiosInstance = globalAxios, basePath: string = BASE_PATH) => {
                 const axiosRequestArgs :AxiosRequestConfig = {...localVarAxiosArgs.options, url: basePath + localVarAxiosArgs.url};
                 return axios.request(axiosRequestArgs);
@@ -408,8 +399,8 @@ export const GroupApiFactory = function (configuration?: Configuration, basePath
          * @param {*} [options] Override http request option.
          * @throws {RequiredError}
          */
-        async groupDelete(body: Array<string>, guid: string, options?: AxiosRequestConfig): Promise<AxiosResponse<void>> {
-            return GroupApiFp(configuration).groupDelete(body, guid, options).then((request) => request(axios, basePath));
+        async groupDelete(guid: string, options?: AxiosRequestConfig): Promise<AxiosResponse<void>> {
+            return GroupApiFp(configuration).groupDelete(guid, options).then((request) => request(axios, basePath));
         },
         /**
          * This function is an API endpoint that allows an authenticated admin to retrieve a group. It is tagged with \"group\" for OpenAPI documentation.  ## Parameters  - `guid`: The GUID of the group to retrieve.  ## Returns  If successful, this function returns a `Json<Group>` object If the group is not found, this function returns a `status::NotFound` error.
@@ -472,8 +463,8 @@ export class GroupApi extends BaseAPI {
      * @throws {RequiredError}
      * @memberof GroupApi
      */
-    public async groupDelete(body: Array<string>, guid: string, options?: AxiosRequestConfig) : Promise<AxiosResponse<void>> {
-        return GroupApiFp(this.configuration).groupDelete(body, guid, options).then((request) => request(this.axios, this.basePath));
+    public async groupDelete(guid: string, options?: AxiosRequestConfig) : Promise<AxiosResponse<void>> {
+        return GroupApiFp(this.configuration).groupDelete(guid, options).then((request) => request(this.axios, this.basePath));
     }
     /**
      * This function is an API endpoint that allows an authenticated admin to retrieve a group. It is tagged with \"group\" for OpenAPI documentation.  ## Parameters  - `guid`: The GUID of the group to retrieve.  ## Returns  If successful, this function returns a `Json<Group>` object If the group is not found, this function returns a `status::NotFound` error.

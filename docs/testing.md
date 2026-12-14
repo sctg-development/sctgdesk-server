@@ -29,6 +29,7 @@ request, and plain HTTP to the API. They exist because each of these failed in p
 | `logged_in_only_answers_when_the_api_server_is_unreachable` | with `--logged-in-only` the client waited forever for an answer |
 | `logged_in_only_checks_tokens_on_the_configured_api_port` | the token check ignored `--api-port` and called port 21114 |
 | `key_exchange_works_with_the_official_client_logic` | a change that breaks the official client's handshake |
+| `a_group_is_deleted_only_when_it_has_no_user` | deleting a group answered 200 whatever happened and left its users pointing at a group that no longer exists; it now needs no body, answers 404 / 409 |
 | `a_session_survives_a_restart` | every restart of `hbbs` logged all users out (the sessions were only in memory); also checks `/api/device-group/accessible` and that a logout is final |
 
 `hbbs` listens on fixed ports (21115, 21116, 21118), so these tests run one after the other and need the ports free:
@@ -39,6 +40,29 @@ answer within 15 s). The last one is a guard and passes on both.
 
 This does not replace a test with a released official client, which is still done by hand after an upstream sync or a
 change in `rendezvous_server.rs`.
+
+## End-to-end tests of the web console
+
+`web/console/e2e/` holds Playwright tests that drive the console in a real browser against a real server: Cancel,
+Escape and click outside on every user and group dialog, moving a user between groups (checked through the API, not
+only on screen, and with each network answer delayed in turn to catch ordering bugs), deleting groups, and the sign-in
+session (survives a reload, ends on sign out or on an invalid token, no uncaught JavaScript error).
+
+```
+cd web/console
+npm run build                      # only to test an unreleased console
+E2E_LOCAL_DIST=1 npm run e2e       # console from dist/, API of the server below
+```
+
+| Variable | Meaning |
+|---|---|
+| `E2E_BASE_URL` | origin of the server (default: the project test server) |
+| `TEST_USER`, `TEST_USER_PASSWORD` | an **administrator**; read from `.env.local` at the repository root if not set (never commit it) |
+| `E2E_LOCAL_DIST=1` | serve `web/console/dist` instead of the console shipped by the server |
+
+The tests create users and groups named `pw-...` and delete them at the end, so run them on a server whose data you
+can afford to touch (take a backup first on a production one). After a crash, delete the `pw-` objects by hand.
+Some tests need the server of the same release (group deletion answers 409 only since 1.1.16-sctg.14).
 
 ## Writing tests
 
