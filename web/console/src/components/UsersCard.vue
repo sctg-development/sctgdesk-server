@@ -17,31 +17,31 @@ This website use:
                             <thead class="bg-slate-400">
                                 <tr class="text-center bg-primary">
                                     <th
-                                        class="w-1/6 min-w-[160px] border-l border-transparent py-4 px-3 text-lg font-medium text-white lg:py-7 lg:px-4">
+                                        class="min-w-[110px] border-l border-transparent py-4 px-3 text-lg font-medium text-white lg:py-7 lg:px-4">
                                         {{ t('admin.fields.guid') }}
                                     </th>
                                     <th
-                                        class="w-1/6 min-w-[160px] py-4 px-3 text-lg font-medium text-white lg:py-7 lg:px-4">
+                                        class="min-w-[110px] py-4 px-3 text-lg font-medium text-white lg:py-7 lg:px-4">
                                         {{ t('admin.fields.name') }}
                                     </th>
                                     <th
-                                        class="w-1/6 min-w-[160px] py-4 px-3 text-lg font-medium text-white lg:py-7 lg:px-4">
+                                        class="min-w-[110px] py-4 px-3 text-lg font-medium text-white lg:py-7 lg:px-4">
                                         {{ t('admin.fields.email') }}
                                     </th>
                                     <th
-                                        class="w-1/6 min-w-[160px] py-4 px-3 text-lg font-medium text-white lg:py-7 lg:px-4">
+                                        class="min-w-[110px] py-4 px-3 text-lg font-medium text-white lg:py-7 lg:px-4">
                                         {{ t('admin.fields.status') }}
                                     </th>
                                     <th
-                                        class="w-1/6 min-w-[160px] py-4 px-3 text-lg font-medium text-white lg:py-7 lg:px-4">
+                                        class="min-w-[110px] py-4 px-3 text-lg font-medium text-white lg:py-7 lg:px-4">
                                         {{ t('admin.fields.admin') }}
                                     </th>
                                     <th
-                                        class="w-1/6 min-w-[160px] border-r border-transparent py-4 px-3 text-lg font-medium text-white lg:py-7 lg:px-4">
+                                        class="min-w-[110px] border-r border-transparent py-4 px-3 text-lg font-medium text-white lg:py-7 lg:px-4">
                                         {{ t('admin.fields.group') }}
                                     </th>
                                     <th
-                                        class="w-1/6 min-w-[160px] border-r border-transparent py-4 px-3 text-lg font-medium text-white lg:py-7 lg:px-4">
+                                        class="min-w-[110px] border-r border-transparent py-4 px-3 text-lg font-medium text-white lg:py-7 lg:px-4">
                                         {{ t('admin.fields.note') }}
                                     </th>
                                     <th>
@@ -104,11 +104,11 @@ This website use:
                                         {{ user.group_name }}
                                     </td>
                                     <td
-                                        class="text-dark border-b border-[#E8E8E8] bg-white dark:bg-dark-3 dark:border-dark dark:text-dark-7 py-5 px-2 text-center text-base font-medium">
+                                        class="text-dark border-b border-[#E8E8E8] bg-[#F3F6FF] dark:bg-dark-3 dark:border-dark dark:text-dark-7 py-5 px-2 text-center text-base font-medium">
                                         {{ user.note }}
                                     </td>
                                     <td
-                                        class="text-dark border-b border-r border-[#E8E8E8] bg-[#F3F6FF] dark:border-dark dark:bg-dark-2 dark:text-dark-7 py-5 px-2 text-center text-base font-medium">
+                                        class="text-dark border-b border-r border-[#E8E8E8] bg-white dark:border-dark dark:bg-dark-2 dark:text-dark-7 py-5 px-2 text-center text-base font-medium">
                                         <a v-if="userStore.user.admin" @click="toggle_edit_user(user.name, user.guid)"
                                             class="inline-block px-6 py-2.5 border rounded-md border-primary text-primary hover:bg-primary hover:text-white font-medium m-1">
                                             {{ t('common.edit') }}
