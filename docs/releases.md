@@ -50,7 +50,7 @@ the web client change what users get, and `latest` moves the Docker tag. The tag
 have. Drafts, pushes and tags alone start nothing. The clients are versioned by the upstream tag they are built on
 (`client/UPSTREAM_TAG`), not by the server version.
 
-Secrets used (repository settings): `DOCKER_USERNAME`, `DOCKER_PASSWORD`; `APP_NAME`, `APP_NAME_LOW`, `ORG_NAME`,
+Secrets used (repository settings): `DOCKER_USERNAME`, `DOCKER_PAT` (Docker Hub personal access token); `APP_NAME`, `APP_NAME_LOW`, `ORG_NAME`,
 `RS_PUB_KEY`, `RENDEZVOUS_SERVER`, `API_SERVER` (branding); `AWS_S3_ENDPOINT`, `AWS_ACCESS_KEY_ID`,
 `AWS_SECRET_ACCESS_KEY`, `AWS_S3_BUCKET`; `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`,
 `CLOUDFLARE_PROJECT_NAME`; `MACOS_P12_BASE64`, `MACOS_P12_PASSWORD`, `MACOS_CODESIGN_IDENTITY`,

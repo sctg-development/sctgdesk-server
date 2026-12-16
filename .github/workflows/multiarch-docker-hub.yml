@@ -25,7 +25,8 @@ on:
     secrets:
       DOCKER_USERNAME:
         required: true
-      DOCKER_PASSWORD:
+      # Docker Hub personal access token (dckr_pat_...), not an account password: the password was revoked.
+      DOCKER_PAT:
         required: true
   workflow_dispatch:
     inputs:
@@ -55,7 +56,8 @@ jobs:
       cleanup: false
     secrets:
       DOCKER_USERNAME: ${{ secrets.DOCKER_USERNAME }}
-      DOCKER_PASSWORD: ${{ secrets.DOCKER_PASSWORD }}
+      # The called action still names its input DOCKER_PASSWORD; Docker Hub accepts a PAT in that field.
+      DOCKER_PASSWORD: ${{ secrets.DOCKER_PAT }}
 
   linux-binaries:
     name: Publish the static Linux binaries of the release

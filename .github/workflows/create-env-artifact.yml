@@ -61,7 +61,7 @@ jobs:
           CRYPTOKEN: ${{ secrets.CRYPTOKEN }}
           DOCKER_IMAGE: ${{ secrets.DOCKER_IMAGE }}
           DOCKER_IMAGE_CLASSIC: ${{ secrets.DOCKER_IMAGE_CLASSIC }}
-          DOCKER_PASSWORD: ${{ secrets.DOCKER_PASSWORD }}
+          DOCKER_PAT: ${{ secrets.DOCKER_PAT }}
           DOCKER_USERNAME: ${{ secrets.DOCKER_USERNAME }}
           IOS_BUNDLE_ID: ${{ secrets.IOS_BUNDLE_ID }}
           IOS_DISTRIBUTION_PROFILE: ${{ secrets.IOS_DISTRIBUTION_PROFILE }}
@@ -111,7 +111,7 @@ jobs:
             CRYPTOKEN \
             DOCKER_IMAGE \
             DOCKER_IMAGE_CLASSIC \
-            DOCKER_PASSWORD \
+            DOCKER_PAT \
             DOCKER_USERNAME \
             IOS_BUNDLE_ID \
             IOS_DISTRIBUTION_PROFILE \
