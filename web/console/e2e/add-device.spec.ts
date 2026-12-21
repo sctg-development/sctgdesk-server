@@ -37,6 +37,13 @@ test('the dialog shows the settings of the server and a code that decodes to the
   expect(settings.api).toBe(baseURL!.replace(/\/$/, ''));
   await expect(dialog.locator('[data-test=installer-name] code')).toHaveText(`rustdesk-licensed-${code}.exe`);
   await expect(dialog.locator('[data-test=config-command] code')).toContainText(`--config ${code}`);
+  // the scripted-install hint talks about two commands on Windows only
+  await dialog.getByText('Install on many devices').click();
+  await expect(dialog.getByText(/the first command installs RustDesk silently/)).toBeVisible();
+  await dialog.getByRole('tab', { name: 'macOS' }).click();
+  await expect(dialog.getByText(/on a device where RustDesk is installed/)).toBeVisible();
+  await expect(dialog.getByText(/the first command installs/)).toHaveCount(0);
+  await dialog.getByRole('tab', { name: 'Windows' }).click();
 
   // the note about signing in follows the --logged-in-only setting of the server
   const token = await page.evaluate(() => JSON.parse(sessionStorage.getItem('sctgdesk.session')!).accessToken);

@@ -58,7 +58,7 @@ The values come from GET /api/client-config.
                 </ol>
                 <details v-if="cfg.config && platform !== 'mobile'" class="mt-3 text-sm text-gray-700">
                   <summary class="cursor-pointer font-medium text-gray-900">{{ t('addDevice.scripted') }}</summary>
-                  <p class="mt-2">{{ t('addDevice.scriptedHint') }}</p>
+                  <p class="mt-2">{{ platform === 'windows' ? t('addDevice.scriptedHintWindows') : t('addDevice.scriptedHint') }}</p>
                   <CopyField v-if="platform === 'windows'" class="mt-2" value="rustdesk.exe --silent-install" />
                   <CopyField class="mt-2" :value="configCommand" data-test="config-command" />
                 </details>
