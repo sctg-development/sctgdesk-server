@@ -978,6 +978,27 @@ pub struct WebClientResponse {
     pub url: Option<String>,
 }
 
+/// Answer of `GET /api/client-config`: what a RustDesk client needs to use this server.
+#[derive(Serialize, Debug, JsonSchema)]
+pub struct ClientConfigResponse {
+    /// Address of the ID (rendezvous) server, from the first relay server given to hbbs (`-r`), without its
+    /// port. `null` when hbbs was started without `-r`.
+    pub id_server: Option<String>,
+    /// The first relay server given to hbbs (`-r`), as given.
+    pub relay_server: Option<String>,
+    /// Address of this API server, as the browser reached it.
+    pub api_server: String,
+    /// Public key of the server (`id_ed25519.pub`, or the key given with `-k`). `null` when it cannot be read.
+    pub key: Option<String>,
+    /// The four values in the form the clients import ("Import server config", `--config`, and the
+    /// `rustdesk-licensed-<config>.exe` file name). `null` when the ID server or the key is unknown.
+    pub config: Option<String>,
+    /// Version of the latest official RustDesk client release, `null` when it cannot be found.
+    pub client_version: Option<String>,
+    /// hbbs runs with `--logged-in-only`: a client must be signed in to control a device.
+    pub logged_in_only: bool,
+}
+
 /// Body of the errors of the profile endpoints.
 #[derive(Serialize, Debug, JsonSchema)]
 pub struct ErrorBody {

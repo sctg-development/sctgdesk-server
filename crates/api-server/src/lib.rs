@@ -63,9 +63,9 @@ use utils::{
     OidcState, OidcUser, OidcUserInfo, OidcUserStatus,
 };
 use utils::{
-    AuditConnDeleteRequest, AuditConnDeleteResponse, ChangePasswordRequest, ConfigCheckItem,
-    ConfigCheckResponse, ConfigFileRequest, ConfigFileResponse, ConfigValidation, ErrorBody,
-    UserProfile, UserProfileUpdate, WebClientResponse,
+    AuditConnDeleteRequest, AuditConnDeleteResponse, ChangePasswordRequest, ClientConfigResponse,
+    ConfigCheckItem, ConfigCheckResponse, ConfigFileRequest, ConfigFileResponse, ConfigValidation,
+    ErrorBody, UserProfile, UserProfileUpdate, WebClientResponse,
 };
 use utils::{AuditConnEvent, AuditConnList, AuditNoteRequest};
 use utils::{DeviceGroupPayload, DeviceGroupsResponse};
@@ -146,6 +146,7 @@ pub async fn build_rocket(figment: Figment) -> Rocket<Build> {
                 user_profile_put,
                 user_password_put,
                 webclient,
+                client_config,
                 backup_download,
                 login_options,
                 ab_get,
@@ -904,6 +905,160 @@ fn is_valid_web_client_url(value: &str) -> bool {
         }
         Err(_) => false,
     }
+}
+
+/// # What a RustDesk client needs to use this server
+///
+/// Signed-in users. The ID server, the relay server, the address of this API server and the public key of
+/// the server, plus the same four values encoded the way the clients import them: with "Import server
+/// config" in the network settings, with `rustdesk --config <value>`, or in the name of the Windows
+/// installer (`rustdesk-licensed-<value>.exe`). Nothing secret is returned: the key is the public one that
+/// every client already has.
+///
+/// The ID server is taken from the first relay server given to hbbs (`-r`), so hbbs must be started with
+/// the public address of the server for `id_server` and `config` to be set.
+#[openapi(tag = "webconsole")]
+#[get("/api/client-config", format = "application/json")]
+async fn client_config(
+    _user: AuthenticatedUser,
+    request: ExtendedRequest,
+) -> Json<ClientConfigResponse> {
+    let relay_server = first_relay_server();
+    let id_server = relay_server.as_deref().map(host_without_port);
+    let api_server = get_host(request.headers);
+    let key = server_public_key();
+    let config = match (&id_server, &key) {
+        (Some(host), Some(key)) => Some(client_config_string(
+            host,
+            relay_server.as_deref().unwrap_or(host),
+            &api_server,
+            key,
+        )),
+        _ => None,
+    };
+    Json(ClientConfigResponse {
+        id_server,
+        relay_server,
+        api_server,
+        key,
+        config,
+        client_version: latest_official_client_version().await,
+        logged_in_only: env::var("LOGGED_IN_ONLY")
+            .unwrap_or_default()
+            .eq_ignore_ascii_case("Y"),
+    })
+}
+
+/// The first relay server given to hbbs (`-r` / `--relay-servers`, or `RELAY` in the environment).
+fn first_relay_server() -> Option<String> {
+    ["RELAY-SERVERS", "RELAY"].iter().find_map(|name| {
+        env::var(name).ok().and_then(|value| {
+            value
+                .split(',')
+                .map(str::trim)
+                .find(|s| !s.is_empty())
+                .map(str::to_string)
+        })
+    })
+}
+
+/// `host:port` without its port; an IPv6 address in brackets keeps its brackets.
+fn host_without_port(server: &str) -> String {
+    if let Some(end) = server.find(']') {
+        return server[..=end].to_string();
+    }
+    match server.rsplit_once(':') {
+        Some((host, port)) if !host.contains(':') && port.chars().all(|c| c.is_ascii_digit()) => {
+            host.to_string()
+        }
+        _ => server.to_string(),
+    }
+}
+
+/// The public key the clients must use: the one given with `-k`, or else `id_ed25519.pub` in the working
+/// directory of hbbs (`-k _` and no `-k` both use the key pair of the working directory).
+fn server_public_key() -> Option<String> {
+    let given = env::var("KEY").unwrap_or_default();
+    let given = given.trim();
+    if !given.is_empty() && given != "_" && given != "-" {
+        return Some(given.to_string());
+    }
+    std::fs::read_to_string("id_ed25519.pub")
+        .ok()
+        .map(|k| k.trim().to_string())
+        .filter(|k| !k.is_empty())
+}
+
+/// Encodes the server settings the way the RustDesk clients import them: the JSON of the four values in
+/// URL-safe base64 without padding, reversed (see `get_custom_server_from_config_string` in the client).
+fn client_config_string(host: &str, relay: &str, api: &str, key: &str) -> String {
+    #[derive(serde::Serialize)]
+    struct CustomServer<'a> {
+        host: &'a str,
+        relay: &'a str,
+        api: &'a str,
+        key: &'a str,
+    }
+    let json = serde_json::to_string(&CustomServer {
+        host,
+        relay,
+        api,
+        key,
+    })
+    .unwrap_or_default();
+    base64::prelude::BASE64_URL_SAFE_NO_PAD
+        .encode(json)
+        .chars()
+        .rev()
+        .collect()
+}
+
+/// The version of the latest official RustDesk client release, read from the redirect of its GitHub page
+/// (`.../releases/latest` → `.../releases/tag/<version>`). The answer is kept for six hours, a failure for
+/// ten minutes, so the console does not call GitHub each time the dialog opens.
+async fn latest_official_client_version() -> Option<String> {
+    use std::time::{Duration, Instant};
+    static CACHE: tokio::sync::Mutex<Option<(Instant, Option<String>)>> =
+        tokio::sync::Mutex::const_new(None);
+    let mut cache = CACHE.lock().await;
+    if let Some((at, version)) = cache.as_ref() {
+        let ttl = if version.is_some() { 6 * 3600 } else { 600 };
+        if at.elapsed() < Duration::from_secs(ttl) {
+            return version.clone();
+        }
+    }
+    let version = async {
+        let client = reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .timeout(Duration::from_secs(5))
+            .build()
+            .ok()?;
+        let response = client
+            .head("https://github.com/rustdesk/rustdesk/releases/latest")
+            .send()
+            .await
+            .ok()?;
+        let location = response
+            .headers()
+            .get(reqwest::header::LOCATION)?
+            .to_str()
+            .ok()?;
+        version_from_release_url(location)
+    }
+    .await;
+    *cache = Some((Instant::now(), version.clone()));
+    version
+}
+
+/// `https://github.com/<owner>/<repo>/releases/tag/1.5.5` → `1.5.5`. Only digits, letters, `.` and `-` are
+/// accepted, since the version ends up in download links.
+fn version_from_release_url(url: &str) -> Option<String> {
+    let (_, tag) = url.trim_end_matches('/').rsplit_once("/releases/tag/")?;
+    (!tag.is_empty()
+        && tag
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-'))
+    .then(|| tag.to_string())
 }
 
 /// # Set the note of a connection
@@ -3312,6 +3467,62 @@ mod settings_tests {
         assert!(!validate_config_content("s3", "nonsense =").valid);
         assert!(validate_config_content("oauth2", "# empty").valid);
         assert!(validate_config_content("s3", s3software::CONFIG_TEMPLATE).valid);
+    }
+
+    /// The ID server is the host of the first relay server, IPv6 addresses keep their brackets.
+    #[test]
+    fn host_of_the_relay_server() {
+        assert_eq!(host_without_port("rd.example.org:21117"), "rd.example.org");
+        assert_eq!(host_without_port("rd.example.org"), "rd.example.org");
+        assert_eq!(host_without_port("192.0.2.7:21117"), "192.0.2.7");
+        assert_eq!(host_without_port("[2001:db8::1]:21117"), "[2001:db8::1]");
+        assert_eq!(host_without_port("2001:db8::1"), "2001:db8::1");
+    }
+
+    /// The settings decode the way the client decodes them (reverse, then URL-safe base64).
+    #[test]
+    fn client_config_string_round_trip() {
+        let encoded = client_config_string(
+            "rd.example.org",
+            "rd.example.org:21117",
+            "https://api.example.org",
+            "G4XLyXsG76Fcu2IbsseXFv6toww8Xd76FnnIb9dnl6s=",
+        );
+        assert!(encoded
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_'));
+        let reversed: String = encoded.chars().rev().collect();
+        let json = base64::prelude::BASE64_URL_SAFE_NO_PAD
+            .decode(reversed)
+            .unwrap();
+        let value: serde_json::Value = serde_json::from_slice(&json).unwrap();
+        assert_eq!(value["host"], "rd.example.org");
+        assert_eq!(value["relay"], "rd.example.org:21117");
+        assert_eq!(value["api"], "https://api.example.org");
+        assert_eq!(value["key"], "G4XLyXsG76Fcu2IbsseXFv6toww8Xd76FnnIb9dnl6s=");
+    }
+
+    /// Only a plain version is taken from the GitHub redirect.
+    #[test]
+    fn version_from_the_release_redirect() {
+        let url = "https://github.com/rustdesk/rustdesk/releases/tag/1.5.5";
+        assert_eq!(version_from_release_url(url).as_deref(), Some("1.5.5"));
+        assert_eq!(
+            version_from_release_url("https://github.com/o/r/releases/tag/1.4.0-beta/").as_deref(),
+            Some("1.4.0-beta")
+        );
+        assert_eq!(
+            version_from_release_url("https://github.com/o/r/releases"),
+            None
+        );
+        assert_eq!(
+            version_from_release_url("https://github.com/o/r/releases/tag/"),
+            None
+        );
+        assert_eq!(
+            version_from_release_url("https://github.com/o/r/releases/tag/1.5\"><x>"),
+            None
+        );
     }
 }
 
