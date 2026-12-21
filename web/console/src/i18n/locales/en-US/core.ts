@@ -79,7 +79,7 @@ export default {
     scriptedHintWindows: 'Run as an administrator: the first command installs RustDesk silently, the second applies the settings of this server.',
     scriptedHint: 'Run as an administrator on a device where RustDesk is installed: it applies the settings of this server.',
     alreadyInstalled: 'Already have RustDesk installed?',
-    importHint: 'Copy the settings, then in RustDesk open Settings → Network → ID/Relay server and use the import (paste) button.',
+    importHint: 'Copy the settings, then in RustDesk open Settings → Network → ID/Relay server and use the “Import server config” button.',
     copySettings: 'Copy settings', byHand: 'Or set it by hand',
     idServer: 'ID server', relayServer: 'Relay server', apiServer: 'API server', key: 'Key', unknown: 'unknown',
     loginNote: 'Signing in to this server in RustDesk is only needed for the address book: a device can control others without it.',
