@@ -71,7 +71,7 @@ Our custom clients are stored in a S3 bucket. The S3 configuration is stored in 
 
 ## Configuration
 
-The server requires an `oauth2.toml` configuration file to function. By default, it is expected at `./oauth2.toml`, although this location can be modified using the `OAUTH2_CONFIG_FILE` environment variable. Setting the `OAUTH2_CREATE_USER` variable to `1` enables the automatic creation of a user upon the first OAuth2 login. The user is created with the Rustdesk ID and a random password, which is displayed in the server logs.  
+The server requires an `oauth2.toml` configuration file to function. By default, it is expected at `./oauth2.toml`, although this location can be modified using the `OAUTH2_CONFIG_FILE` environment variable. Setting the `OAUTH2_CREATE_USER` variable to `1` enables the automatic creation of a user upon the first OAuth2 login. Sign-ins are linked to existing users by verified e-mail address (see the [deployment guide](../../docs/deployment.md#how-a-sign-in-finds-its-account)); a new user gets a random password.  
 The server also requires a `s3config.toml` configuration file to function. By default, it is expected at `./s3config.toml`, although this location can be modified using the `S3_CONFIG_FILE` environment variable. The S3 configuration file is used to configure the S3 storage for the server.  
 If you don't provide this two files, the server will create them for you in the working directory.
 

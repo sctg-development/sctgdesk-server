@@ -574,7 +574,8 @@ pub struct OidcState {
     pub callback_url: Option<String>,
     pub provider: Option<Arc<dyn OAuthProvider>>,
     pub name: Option<String>,
-    pub email: Option<String>,
+    /// Addresses verified by the provider, the primary one first.
+    pub verified_emails: Vec<String>,
     /// The sign-in was started by the web console in redirect mode (see `OidcAuthRequest::console`).
     pub console: bool,
 }
@@ -589,7 +590,7 @@ impl Default for OidcState {
             callback_url: None,
             provider: None,
             name: None,
-            email: None,
+            verified_emails: Vec::new(),
             console: false,
         }
     }

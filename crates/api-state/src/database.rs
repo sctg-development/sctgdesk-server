@@ -20,7 +20,7 @@ use serde::Serialize;
 use sqlx::{
     pool::PoolConnection,
     sqlite::{Sqlite, SqliteConnectOptions, SqliteJournalMode, SqlitePool},
-    QueryBuilder,
+    QueryBuilder, Row,
 };
 use std::env;
 use std::path::Path;
@@ -687,88 +687,106 @@ impl Database {
         None
     }
 
-    /// Get user for oauth2 flow
-    /// if the user does not exist, create it with status=0 and role=0
-    /// if environment variable OAUTH2_CREATE_USER is set to 1, create the user with status=1 and role=0
-    /// if the user exists return its guid
+    /// Finds, or creates, the local account of a person who signed in with a provider.
+    ///
+    /// Accounts are linked by verified e-mail address only. The name given by the provider is chosen
+    /// by its owner: matching on it would let anyone named `admin` take over the `admin` account.
+    ///
+    /// The addresses are tried in order and the first one that belongs to an account wins. When none
+    /// does, an account is created for the first address: active if `OAUTH2_CREATE_USER=1`,
+    /// otherwise disabled until an administrator enables it.
     ///
     /// # Arguments
-    /// * `id` - peer id
-    /// * `uuid` - peer uuid
+    /// * `name` - name given by the provider, used only to name a new account
+    /// * `verified_emails` - addresses vouched for by the provider, the primary one first
     ///
     /// # Returns
-    /// Option<(UserId, name: String,DatabaseUserInfo)>
-    ///
+    /// The id, name and rights of the account. `None` when there is no verified address, when one
+    /// address matches several accounts, or on a database error; the reason is logged.
     pub async fn get_user_for_oauth2(
         &self,
-        id: String,
-        email: String,
-        uuid: String,
+        name: String,
+        verified_emails: &[String],
     ) -> Option<(UserId, String, DatabaseUserInfo)> {
-        let mut conn = DatabaseConnection {
-            conn: self.pool.acquire().await.unwrap(),
-        };
-        let status = { env::var("OAUTH2_CREATE_USER").unwrap_or("0".to_string()) == "1" };
-        let ab_guid = Uuid::new_v4().as_bytes().to_vec();
-        let user_guid = Uuid::new_v4().as_bytes().to_vec();
-        let random_password = Uuid::new_v4().to_string();
-        let hashed_random_password = UserPasswordInfo::hash_password(random_password.as_str());
-        log::debug!(
-            "user: {:?}/{:?} has random_password: {:?}",
-            uuid,
-            id,
-            random_password
-        );
-        let name = format!("{}'s Personal Address Book", id);
-        let res = sqlx::query!(
-            r#"
-            INSERT OR IGNORE INTO user(guid, grp, team, status, role, name, email, password)
-                VALUES (?,
-                    (SELECT guid FROM grp  WHERE name = 'Default'),
-                    (SELECT guid FROM team  WHERE name = 'Default'), ?, 0, ?, ?, ?);
-            INSERT OR IGNORE INTO ab(guid, name, owner, personal, info)
-                VALUES (?,?,?,1,'{}');
-            "#,
-            user_guid,
-            status,
-            id,
-            email,
-            hashed_random_password,
-            ab_guid,
-            name,
-            user_guid
-        )
-        .execute(&mut *conn.conn)
-        .await;
-        if res.is_err() {
-            log::error!(
-                "get_user_for_oauth2 error while creating/getting user: {:?}",
-                res
-            );
-        }
-        let res = sqlx::query!(
-            r#"  
-            SELECT guid, status, role, name FROM user WHERE name = ?;
-            "#,
-            id
-        )
-        .fetch_one(&mut *conn.conn)
-        .await;
-
-        if res.is_err() {
-            log::error!(
-                "get_user_for_oauth2 error while creating/getting user: {:?}",
-                res
-            );
+        let Some(primary_email) = verified_emails.first() else {
+            log::warn!("OAuth2 sign-in of {name:?} refused: no verified e-mail address");
             return None;
-        }
-        let res = res.unwrap();
-        let user_id: UserId = res.guid;
-        let dbi = DatabaseUserInfo {
-            active: res.status == 1,
-            admin: res.role == 1,
         };
-        Some((user_id, res.name, dbi))
+        let mut conn = self.pool.acquire().await.unwrap();
+
+        for email in verified_emails {
+            // E-mail addresses are compared without case, while the unique index is case-sensitive:
+            // two accounts can therefore match, and picking one of them would be a guess
+            let mut rows = sqlx::query(
+                "SELECT guid, status, role, name FROM user WHERE email = ? COLLATE NOCASE",
+            )
+            .bind(email)
+            .fetch_all(&mut *conn)
+            .await
+            .map_err(|e| log::error!("get_user_for_oauth2 error: {e:?}"))
+            .ok()?;
+            if rows.len() > 1 {
+                log::warn!("OAuth2 sign-in refused: several accounts use the address {email:?}");
+                return None;
+            }
+            if let Some(row) = rows.pop() {
+                let info = DatabaseUserInfo {
+                    active: row.get::<i64, _>("status") == 1,
+                    admin: row.get::<i64, _>("role") == 1,
+                };
+                return Some((row.get("guid"), row.get("name"), info));
+            }
+        }
+
+        // Names are unique: a new person must not collide with, nor be confused with, an account
+        // that already has this name
+        let taken: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM user WHERE name = ?")
+            .bind(&name)
+            .fetch_one(&mut *conn)
+            .await
+            .map_err(|e| log::error!("get_user_for_oauth2 error: {e:?}"))
+            .ok()?;
+        let account_name = if taken == 0 {
+            name
+        } else {
+            primary_email.clone()
+        };
+        let active = env::var("OAUTH2_CREATE_USER").is_ok_and(|value| value == "1");
+        let user_guid = Uuid::new_v4().as_bytes().to_vec();
+        // Nobody knows this password: the account signs in through the provider until an
+        // administrator sets another one
+        let password = UserPasswordInfo::hash_password(&Uuid::new_v4().to_string());
+        sqlx::query(
+            "INSERT INTO user(guid, grp, team, status, role, name, email, password) \
+             VALUES (?, (SELECT guid FROM grp WHERE name = 'Default'), \
+             (SELECT guid FROM team WHERE name = 'Default'), ?, 0, ?, ?, ?)",
+        )
+        .bind(&user_guid)
+        .bind(active)
+        .bind(&account_name)
+        .bind(primary_email)
+        .bind(password)
+        .execute(&mut *conn)
+        .await
+        .map_err(|e| log::error!("get_user_for_oauth2 cannot create the account: {e:?}"))
+        .ok()?;
+        // Every account owns a personal address book
+        sqlx::query(
+            "INSERT OR IGNORE INTO ab(guid, name, owner, personal, info) VALUES (?, ?, ?, 1, '{}')",
+        )
+        .bind(Uuid::new_v4().as_bytes().to_vec())
+        .bind(format!("{account_name}'s Personal Address Book"))
+        .bind(&user_guid)
+        .execute(&mut *conn)
+        .await
+        .map_err(|e| log::error!("get_user_for_oauth2 cannot create the address book: {e:?}"))
+        .ok()?;
+
+        let info = DatabaseUserInfo {
+            active,
+            admin: false,
+        };
+        Some((user_guid, account_name, info))
     }
 
     pub async fn get_personal_address_book(&self, user_id: UserId) {

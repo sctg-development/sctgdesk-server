@@ -534,7 +534,7 @@ impl ApiState {
                 } else {
                     oidc_session.id.clone()
                 });
-                oidc_session.email = Some(access_token.email.clone());
+                oidc_session.verified_emails = access_token.verified_emails;
                 log::debug!("oidc_session_exchange_code {:?}", oidc_session.auth_token);
                 return Some(access_token.access_token);
             }
@@ -571,16 +571,9 @@ impl ApiState {
         } else {
             oidc_session.id.clone()
         };
-        let email = if let Some(email) = oidc_session.email.clone() {
-            email
-        } else {
-            "tobefilled@example;org".to_string()
-        };
+        let verified_emails = oidc_session.verified_emails.clone();
         if oidc_session.auth_token.is_some() {
-            let res = self
-                .db
-                .get_user_for_oauth2(name, email, oidc_session.uuid.clone())
-                .await;
+            let res = self.db.get_user_for_oauth2(name, &verified_emails).await;
             if res.is_none() {
                 log::debug!("oidc_check_session user not found");
                 return None;
@@ -906,5 +899,44 @@ mod session_tests {
         let path = temp_db("unknown");
         let state = state_with_user(&path).await;
         assert!(state.find_session(&Token::new_random()).await.is_none());
+    }
+}
+
+#[cfg(test)]
+mod oauth2_account_tests {
+    use super::*;
+
+    /// An account is found through any verified address, never through the provider name.
+    #[tokio::test]
+    async fn oauth2_accounts_are_linked_by_verified_email() {
+        let path = std::env::temp_dir().join(format!("oauth2-{}.sqlite3", std::process::id()));
+        for ext in ["", "-wal", "-shm"] {
+            let _ = std::fs::remove_file(format!("{}{}", path.display(), ext));
+        }
+        let state = ApiState::new_with_db(&path).await;
+        let lookup = |name: &str, emails: &[&str]| {
+            let emails: Vec<String> = emails.iter().map(|e| e.to_string()).collect();
+            let name = name.to_string();
+            let db = &state.db;
+            async move { db.get_user_for_oauth2(name, &emails).await }
+        };
+
+        // A secondary address, in another case, reaches the existing administrator
+        let (_, name, info) = lookup("someone", &["x@example.net", "Admin@Example.org"])
+            .await
+            .unwrap();
+        assert_eq!(name, "admin");
+        assert!(info.admin);
+
+        // Calling oneself "admin" gives a distinct account, disabled and without rights
+        let (id, name, info) = lookup("admin", &["mallory@example.net"]).await.unwrap();
+        assert_eq!(name, "mallory@example.net");
+        assert!(!info.admin && !info.active);
+
+        // The next sign-in of the same person finds that account again
+        let (again, _, _) = lookup("admin", &["mallory@example.net"]).await.unwrap();
+        assert_eq!(id, again);
+
+        assert!(lookup("admin", &[]).await.is_none());
     }
 }

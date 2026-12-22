@@ -21,7 +21,7 @@ use url::form_urlencoded;
 
 use crate::{
     errors::Oauth2Error,
-    oauth_provider::{OAuthProvider, OAuthProviderFactory, OAuthResponse},
+    oauth_provider::{request_token, OAuthProvider, OAuthProviderFactory, OAuthResponse},
     Provider, ProviderConfig,
 };
 
@@ -89,6 +89,65 @@ pub struct Plan {
     pub private_repos: u64,
 }
 
+/// One entry of `GET https://api.github.com/user/emails`.
+#[derive(Debug, serde::Deserialize)]
+struct GithubEmail {
+    email: String,
+    primary: bool,
+    verified: bool,
+}
+
+/// Keeps the verified addresses of a GitHub account, the primary one first.
+///
+/// The order matters: the first address that matches a local account wins.
+fn verified_addresses(mut emails: Vec<GithubEmail>) -> Vec<String> {
+    // A stable sort on "not primary" moves the primary address to the front
+    emails.sort_by_key(|entry| !entry.primary);
+    emails
+        .into_iter()
+        .filter(|entry| entry.verified)
+        .map(|entry| entry.email)
+        .collect()
+}
+
+/// Asks GitHub for every verified address of the signed-in account.
+///
+/// # Arguments
+/// * `access_token` - token of the sign-in
+/// * `public_email` - address of the public profile, if any
+///
+/// # Returns
+/// The verified addresses. Listing them needs the `user:email` scope; without it only the public
+/// address is returned, which GitHub lets people choose among their verified addresses only.
+async fn fetch_verified_emails(access_token: &str, public_email: Option<String>) -> Vec<String> {
+    let listed = async {
+        reqwest::Client::new()
+            .get("https://api.github.com/user/emails")
+            .header("Accept", "application/json")
+            .header(
+                "User-Agent",
+                format!("SCTGDesk/{}", env!("CARGO_PKG_VERSION")),
+            )
+            .bearer_auth(access_token)
+            .send()
+            .await?
+            .error_for_status()?
+            .json::<Vec<GithubEmail>>()
+            .await
+    }
+    .await;
+    match listed {
+        Ok(emails) => verified_addresses(emails),
+        Err(e) => {
+            log::warn!(
+                "Cannot list the Github addresses, is `user:email` in `scope`? {}",
+                e.without_url()
+            );
+            public_email.into_iter().collect()
+        }
+    }
+}
+
 impl OAuthProviderFactory for GithubProvider {
     fn new() -> Self {
         let provider_config = Self::get_provider_config(Provider::Github);
@@ -123,31 +182,24 @@ impl OAuthProvider for GithubProvider {
         let provider_config = self.provider_config.clone();
 
         Box::pin(async move {
-            let code = form_urlencoded::byte_serialize(code.as_bytes()).collect::<String>();
-            let response = reqwest::Client::new()
+            let request = reqwest::Client::new()
                 .post(provider_config.token_exchange_url.as_str())
-                .header("Content-Type", "application/x-www-form-urlencoded")
-                .header("Accept", "application/json")
-                .form(&[
-                    ("code", code.as_str()),
+                .header("Accept", "application/json");
+            let body_text = request_token(
+                request,
+                &[
+                    ("code", &code),
                     ("redirect_uri", &callback_url),
-                    ("client_id", &provider_config.app_id.as_str()),
-                    ("client_secret", &provider_config.app_secret.as_str()),
-                ])
-                .send()
-                .await
-                .map_err(|_| Oauth2Error::ExchangeCodeError)?;
-
-            let response = response
-                .error_for_status()
-                .map_err(|_| Oauth2Error::ExchangeCodeError)?;
-
-            let body_text = response
-                .text()
-                .await
-                .map_err(|_| Oauth2Error::ExchangeCodeError)?;
-            let body: GithubTokenResponse =
-                serde_json::from_str(&body_text).map_err(|_| Oauth2Error::ExchangeCodeError)?;
+                    ("client_id", &provider_config.app_id),
+                    ("client_secret", &provider_config.app_secret),
+                ],
+            )
+            .await?;
+            // GitHub reports a refused code with HTTP 200 and an `error` field instead of a token
+            let body: GithubTokenResponse = serde_json::from_str(&body_text).map_err(|_| {
+                log::warn!("Github refused the authorization code: {body_text}");
+                Oauth2Error::ExchangeCodeError
+            })?;
 
             // Get the user info with:
             // Authorization: Bearer OAUTH-TOKEN
@@ -174,21 +226,36 @@ impl OAuthProvider for GithubProvider {
                 Oauth2Error::ExchangeCodeError
             })?;
 
-            if true {
-                Ok(OAuthResponse {
-                    access_token: body.access_token,
-                    username: user_info.login,
-                    email: user_info
-                        .email
-                        .unwrap_or("tobefilled@world.com".to_string()),
-                })
-            } else {
-                Err(Oauth2Error::ExchangeCodeError)
-            }
+            let verified_emails = fetch_verified_emails(&body.access_token, user_info.email).await;
+            Ok(OAuthResponse {
+                access_token: body.access_token,
+                username: user_info.login,
+                verified_emails,
+            })
         })
     }
 
     fn get_provider_type(&self) -> Provider {
         Provider::Github
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Unverified addresses are dropped and the primary one is tried first.
+    #[test]
+    fn verified_addresses_start_with_the_primary_one() {
+        let emails: Vec<GithubEmail> = serde_json::from_str(
+            r#"[{"email":"b@example.org","primary":false,"verified":true},
+                {"email":"x@example.org","primary":false,"verified":false},
+                {"email":"a@example.org","primary":true,"verified":true}]"#,
+        )
+        .unwrap();
+        assert_eq!(
+            verified_addresses(emails),
+            ["a@example.org", "b@example.org"]
+        );
     }
 }
