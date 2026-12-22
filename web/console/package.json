@@ -47,6 +47,9 @@
     "vite-plugin-static-copy": "^4.1.1"
   },
   "overrides": {
-    "postcss-selector-parser": "^6.1.5"
+    "postcss-selector-parser": "^6.1.5",
+    "nodemon": {
+      "minimatch": "^11.0.8"
+    }
   }
 }
