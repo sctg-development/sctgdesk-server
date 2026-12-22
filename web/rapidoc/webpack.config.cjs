@@ -11,7 +11,8 @@ const commonConfig = {
   resolve: {
     alias: { process: "process/browser" },
     fallback: {
-      crypto: require.resolve("crypto-browserify"),
+      // Not crypto-browserify: see crypto-shim.js
+      crypto: path.resolve(__dirname, "crypto-shim.js"),
       vm: require.resolve("vm-browserify"),
       stream: require.resolve("stream-browserify"),
       buffer: require.resolve("buffer/"),
