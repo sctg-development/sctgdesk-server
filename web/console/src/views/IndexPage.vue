@@ -7,7 +7,7 @@ This website use:
 - And many others
 -->
 <template>
-  <div class="min-h-full">
+  <div class="flex min-h-screen flex-col">
     <Disclosure as="nav" class="bg-gray-800" v-slot="{ open }">
       <div class="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
         <div class="flex h-16 items-center justify-between">
@@ -124,7 +124,7 @@ This website use:
         <h1 class="text-3xl font-bold tracking-tight text-gray-900">{{ pageTitle }}</h1>
       </div>
     </header>
-    <main>
+    <main class="flex-grow">
       <div v-if="isCurrentPage('dashboard')" class="mx-auto max-w-7xl py-6 sm:px-6 lg:px-8">
         <DashboardCard />
       </div>
