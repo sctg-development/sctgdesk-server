@@ -1584,7 +1584,7 @@ async fn oidc_auth(
                 callback_url: Some(callback_url),
                 provider: Some(provider_trait_object),
                 name: None,
-                email: None,
+                verified_emails: Vec::new(),
                 console: request.console,
             },
         )

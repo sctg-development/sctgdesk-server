@@ -49,15 +49,6 @@ pub enum Provider {
     Oauth2,
 }
 
-#[derive(Debug, Serialize, Deserialize)]
-pub struct Claims {
-    aud: String,
-    sub: String,
-    name: String,
-    email: String,
-    exp: u64,
-}
-
 impl FromStr for Provider {
     type Err = ();
     fn from_str(s: &str) -> Result<Self, Self::Err> {
@@ -172,7 +163,7 @@ pub const CONFIG_TEMPLATE: &str = "# No oauth2 provider configured yet. Example:
 # token_exchange_url = \"https://github.com/login/oauth/access_token\"\n\
 # app_id = \"your_github_app_id\"\n\
 # app_secret = \"your_github_app_secret\"\n\
-# scope = \"read:user\"\n\
+# scope = \"read:user user:email\"\n\
 # op_auth_string = \"oidc/github\"\n\
 # op = \"github\"\n";
 
@@ -694,8 +685,68 @@ mod tests {
     #[test]
     fn test_decode_id_token() {
         let id_token = "eyJhbGciOiJSUzI1NiIsImtpZCI6IjhiMjFkMTM0NjExZDQxNWJkMWU2MjUzOGE0ZGRjOTA4NmYxYTZiMjUifQ.eyJpc3MiOiJodHRwczovL2RleC1tb2NrLXNlcnZlci5OT05FL2RleCIsInN1YiI6IkNpUXdPR0U0TmpnMFlpMWtZamc0TFRSaU56TXRPVEJoT1MwelkyUXhOall4WmpVME5qWVNCV3h2WTJGcyIsImF1ZCI6InNjdGdkZXNrLWFwaS1zZXJ2ZXIiLCJleHAiOjE3MTU2NzEwODQsImlhdCI6MTcxNTU4NDY4NCwiYXRfaGFzaCI6IjVvZEdyU3VrMW9lejJkc1NaRXZFM0EiLCJjX2hhc2giOiJfdFZfZFNiU09qTVVmRVdMeVVNSTNnIiwiZW1haWwiOiJhZG1pbkBkZXNrLk5PTkUiLCJlbWFpbF92ZXJpZmllZCI6dHJ1ZSwibmFtZSI6ImFkbWluIn0.AqOiwBKq2i_AoJcbfxuaVY54PN3GJjnHIn3E2FWoZY2IOu8qxvZevcUb4mjnoUZGf2QaabIcTAIxIg-mpFTRxheOPiQ1c9VSZ0vd-wNGrAG12vdraRq0-evqmFduR2G9k20QMIV8iHiGM7l93k8Fw5_bnTQId044BjepayS98bpUclS4RIIGoOLBM5IenfBCqLhHHv6oYUM6HDU4rCD02U9_Bu597wedeLdYYa7lzBDyb88ab83-eALsDpbFZ90rUnvAhpTQcl9_t51Etx-sP1yWSQ3UZ-QL61cKreqWlMbimM43R4boUWnpQTMF7ZO0EftVixEfaIQvWDRm-TLl8A";
-        let (name, email) = crate::oauth_provider::decode_oauth_id_token(id_token).unwrap();
+        let (name, emails) = crate::oauth_provider::decode_id_token(id_token).unwrap();
         assert_eq!(name, "admin");
+        assert_eq!(emails, ["admin@desk.NONE"]);
+    }
+
+    /// An address the provider does not vouch for must not link to an account.
+    #[test]
+    fn id_token_without_verified_email_gives_no_address() {
+        use base64::prelude::{Engine as _, BASE64_URL_SAFE_NO_PAD};
+        for claims in [
+            r#"{"email":"admin@example.org"}"#,
+            r#"{"email":"admin@example.org","email_verified":false}"#,
+        ] {
+            let id_token = format!("h.{}.s", BASE64_URL_SAFE_NO_PAD.encode(claims));
+            let (name, emails) = crate::oauth_provider::decode_id_token(&id_token).unwrap();
+            assert_eq!(name, "admin");
+            assert!(emails.is_empty());
+        }
+        assert!(crate::oauth_provider::decode_id_token("garbage").is_err());
+    }
+
+    /// Issue #118: the reserved characters of a code must be percent-encoded once, not twice.
+    #[tokio::test]
+    async fn authorization_code_is_encoded_once() {
+        use std::io::{Read, Write};
+        // A one-shot token endpoint that records the request and refuses it
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/token", listener.local_addr().unwrap());
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut request = Vec::new();
+            let mut chunk = [0u8; 1024];
+            // The body can arrive after the headers: read until its last field is there
+            while !String::from_utf8_lossy(&request).contains("client_secret=secret") {
+                let read = stream.read(&mut chunk).unwrap();
+                assert!(read > 0, "connection closed before the whole form");
+                request.extend_from_slice(&chunk[..read]);
+            }
+            stream
+                .write_all(b"HTTP/1.1 400 Bad Request\r\ncontent-length: 0\r\n\r\n")
+                .unwrap();
+            String::from_utf8(request).unwrap()
+        });
+        let config = ProviderConfig {
+            provider: Provider::Oauth2,
+            scope: "openid".into(),
+            authorization_url: url.clone(),
+            token_exchange_url: url,
+            app_id: "id".into(),
+            app_secret: "secret".into(),
+            op_auth_string: "oidc/test".into(),
+            op: "test".into(),
+        };
+        let result = crate::oauth_provider::exchange_oidc_code(
+            &config,
+            "4/0Abc",
+            "https://desk.example.org/api/oidc/callback",
+            true,
+        )
+        .await;
+        assert!(result.is_err());
+        assert!(server.join().unwrap().contains("code=4%2F0Abc&"));
     }
 
     #[test]

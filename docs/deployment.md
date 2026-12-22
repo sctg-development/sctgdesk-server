@@ -204,16 +204,46 @@ authorization_url = "https://github.com/login/oauth/authorize"
 token_exchange_url = "https://github.com/login/oauth/access_token"
 app_id = "<client id>"
 app_secret = "<client secret>"
-scope = "read:user"
+scope = "read:user user:email"            # user:email is needed to read your verified addresses
 op_auth_string = "oidc/github"            # what the client shows and sends
 op = "github"
 ```
 
 Register an application with the provider; its **redirect (callback) URL** is
-`https://<your API host>/api/oidc/callback`. With `OAUTH2_CREATE_USER=1` the first login of an unknown user creates
-it, otherwise only users that already exist in the console can log in. The file holds secrets: keep it out of
+`https://<your API host>/api/oidc/callback`. The file holds secrets: keep it out of
 repositories and readable by the service user only. The native client and the web client both use this flow (the
 client opens the provider's page, then polls `/api/oidc/auth-query`).
+
+### How a sign-in finds its account
+
+A provider account and a console account are linked by **verified e-mail address**, not by name.
+
+1. The server takes the addresses the provider marks as verified. GitHub gives all of them, primary first (scope
+   `user:email`; without it only the public address of the profile). OpenID Connect providers give the `email` claim,
+   only when `email_verified` is `true`.
+2. They are tried in this order, ignoring case. The first one used by a console account signs in that account. If
+   two accounts use the same address with a different case, the sign-in is refused.
+3. When no account matches, one is created for the primary address. It is named after the provider name, or after
+   the address when that name is taken. With `OAUTH2_CREATE_USER=1` it is active, otherwise it stays disabled until
+   an administrator enables it.
+
+A refused sign-in is explained in the log of `hbbs`.
+
+### Upgrading from 1.1.16-sctg.14 or earlier: breaking change
+
+Up to `1.1.16-sctg.14` accounts were linked **by name**. **Check the e-mail address of every account that signs in
+with a provider before you upgrade**, otherwise its owner gets a new, separate account (without the address book,
+rights and group of the old one).
+
+- Set, on each account (*Users* page of the console), an address that is verified at the provider. The default
+  `admin` account has `admin@example.org`: change it if you sign in to it with a provider.
+- Accounts created by a GitHub sign-in without a public address carry `tobefilled@world.com`: replace it.
+- If you own several verified addresses, any of them works, but when they belong to different accounts the primary
+  one wins.
+- GitHub: add `user:email` to `scope`. People are asked to authorize the application again.
+- A provider that does not send `email_verified` can no longer be used to sign in.
+
+If a new account was created by mistake, delete it, fix the address of the old one and sign in again.
 
 ## Software updates of your clients
 

@@ -17,32 +17,14 @@ use std::{future::Future, pin::Pin};
 
 use crate::{
     errors::Oauth2Error,
-    oauth_provider::{decode_oauth_id_token, OAuthProvider, OAuthProviderFactory, OAuthResponse},
-    Provider, ProviderConfig, TokenResponse,
+    oauth_provider::{exchange_oidc_code, OAuthProvider, OAuthProviderFactory, OAuthResponse},
+    Provider, ProviderConfig,
 };
-use base64::prelude::{Engine as _, BASE64_STANDARD};
 
 use url::form_urlencoded;
 
 pub struct DexProvider {
     provider_config: ProviderConfig,
-}
-
-/// Get the authorization header for the provider
-///
-/// # Arguments
-/// * `provider_config` - The provider configuration
-///
-/// # Returns
-/// The authorization header
-fn get_authorization_header(provider_config: &ProviderConfig) -> String {
-    format!(
-        "Basic {}",
-        BASE64_STANDARD.encode(format!(
-            "{}:{}",
-            provider_config.app_id, provider_config.app_secret
-        ))
-    )
 }
 
 impl OAuthProviderFactory for DexProvider {
@@ -78,43 +60,10 @@ impl OAuthProvider for DexProvider {
         let callback_url = callback_url.to_string();
         let provider_config = self.provider_config.clone();
 
-        Box::pin(async move {
-            let code = form_urlencoded::byte_serialize(code.as_bytes()).collect::<String>();
-            let authorization_header = get_authorization_header(&provider_config);
-            let response = reqwest::Client::new()
-                .post(provider_config.token_exchange_url.as_str())
-                .header("Authorization", authorization_header)
-                .header("Content-Type", "application/x-www-form-urlencoded")
-                .form(&[
-                    ("grant_type", "authorization_code"),
-                    ("code", code.as_str()),
-                    ("redirect_uri", &callback_url),
-                    ("client_id", &provider_config.app_id.as_str()),
-                ])
-                .send()
-                .await
-                .map_err(|_| Oauth2Error::ExchangeCodeError)?;
-
-            let response = response
-                .error_for_status()
-                .map_err(|_| Oauth2Error::ExchangeCodeError)?;
-
-            let body = response
-                .json::<TokenResponse>()
-                .await
-                .map_err(|_| Oauth2Error::ExchangeCodeError)?;
-
-            if let Some(id_token) = body.id_token {
-                let (username, email) = decode_oauth_id_token(&id_token)?;
-                Ok(OAuthResponse {
-                    access_token: body.access_token,
-                    username,
-                    email,
-                })
-            } else {
-                Err(Oauth2Error::ExchangeCodeError)
-            }
-        })
+        // Dex reads the client credentials from the `Basic` header only
+        Box::pin(
+            async move { exchange_oidc_code(&provider_config, &code, &callback_url, false).await },
+        )
     }
 
     fn get_provider_type(&self) -> crate::Provider {
