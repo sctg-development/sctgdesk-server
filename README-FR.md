@@ -260,6 +260,9 @@ fournisseur standard OAuth2 / OpenID Connect : vous en donnez les adresses). La 
 Fournisseur avant de le sauvegarder. Puis définissez`OAUTH2_CONFIG_FILE=oauth2.toml`, et`OAUTH2_CREATE_USER=1`pour créer le
 utilisateur lors de la première connexion. Voir le[Guide de déploiement](docs/deployment.md#login-with-openid-connect-and-oauth2).
 
+> **Changement de dernière minute après 1.1.16-sctg.14 :**les comptes fournisseurs sont désormais liés aux comptes console par e-mail vérifié
+> adresse au lieu du nom.[Vérifiez vos comptes avant la mise à niveau](docs/deployment.md#upgrading-from-1116-sctg14-or-earlier-breaking-change).
+
 ### Mises à jour du client
 
 Les clients peuvent rechercher de nouvelles versions sur votre serveur API plutôt que sur GitHub : il répond`POST /api/software/version/latest`(la vérification des clients RustDesk actuels) et`GET /api/software/releases/latest`. 

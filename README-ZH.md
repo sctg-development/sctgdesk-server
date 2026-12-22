@@ -268,6 +268,9 @@ standard OAuth2 / OpenID Connect provider: you give its addresses). The web cons
 provider before you save it. Then set `OAUTH2_CONFIG_FILE=oauth2.toml`, and `OAUTH2_CREATE_USER=1` to create the
 user at the first login. See the [deployment guide](docs/deployment.md#login-with-openid-connect-and-oauth2).
 
+> **Breaking change after 1.1.16-sctg.14:** provider accounts are now linked to console accounts by verified e-mail
+> address instead of name. [Check your accounts before upgrading](docs/deployment.md#upgrading-from-1116-sctg14-or-earlier-breaking-change).
+
 ### Updates of the client
 
 The clients can look for new versions on your API server instead of GitHub: it answers
