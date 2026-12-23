@@ -950,7 +950,7 @@ pub struct UserProfile {
     pub admin: bool,
     /// A `data:image/...;base64,...` URL.
     pub avatar: Option<String>,
-    /// One of `en-US`, `fr-FR`, `de-DE`, `es-ES`, `pt-PT`, `it-IT`.
+    /// One of `en-US`, `fr-FR`, `de-DE`, `es-ES`, `pt-PT`, `it-IT`, `zh-CN`.
     pub language: Option<String>,
 }
 
