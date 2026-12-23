@@ -981,14 +981,15 @@ pub struct WebClientResponse {
 /// Answer of `GET /api/client-config`: what a RustDesk client needs to use this server.
 #[derive(Serialize, Debug, JsonSchema)]
 pub struct ClientConfigResponse {
-    /// Address of the ID (rendezvous) server, from the first relay server given to hbbs (`-r`), without its
-    /// port. `null` when hbbs was started without `-r`.
+    /// Address of the ID (rendezvous) server, from the first relay server given to hbbs (`-r`), with the
+    /// port of hbbs (`-p`) when it is not 21116. `null` when hbbs was started without `-r`.
     pub id_server: Option<String>,
     /// The first relay server given to hbbs (`-r`), as given.
     pub relay_server: Option<String>,
     /// Address of this API server, as the browser reached it.
     pub api_server: String,
-    /// Public key of the server (`id_ed25519.pub`, or the key given with `-k`). `null` when it cannot be read.
+    /// Public key of the server (`id_ed25519.pub`, or the public half of the key given with `-k`).
+    /// `null` when it cannot be read or is not a key.
     pub key: Option<String>,
     /// The four values in the form the clients import ("Import server config", `--config`, and the
     /// `rustdesk-licensed-<config>.exe` file name). `null` when the ID server or the key is unknown.

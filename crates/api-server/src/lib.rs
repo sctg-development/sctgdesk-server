@@ -926,7 +926,9 @@ async fn client_config(
     request: ExtendedRequest,
 ) -> Json<ClientConfigResponse> {
     let relay_server = first_relay_server();
-    let id_server = relay_server.as_deref().map(host_without_port);
+    let id_server = relay_server
+        .as_deref()
+        .map(|relay| id_server_address(relay, &env::var("PORT").unwrap_or_default()));
     let api_server = get_host(request.headers);
     let key = server_public_key();
     let config = match (&id_server, &key) {
@@ -982,6 +984,24 @@ fn first_relay_server() -> Option<String> {
     })
 }
 
+/// The address of the ID server: the host of the relay server, with the port of hbbs (`-p`) when it is not the
+/// one the clients use by default.
+fn id_server_address(relay: &str, port: &str) -> String {
+    const DEFAULT_PORT: u16 = 21116;
+    let host = host_without_port(relay);
+    match port.trim().parse::<u16>() {
+        Ok(port) if port != DEFAULT_PORT => {
+            // an IPv6 address needs brackets in front of a port
+            if host.contains(':') && !host.starts_with('[') {
+                format!("[{host}]:{port}")
+            } else {
+                format!("{host}:{port}")
+            }
+        }
+        _ => host,
+    }
+}
+
 /// `host:port` without its port; an IPv6 address in brackets keeps its brackets.
 fn host_without_port(server: &str) -> String {
     if let Some(end) = server.find(']') {
@@ -995,18 +1015,28 @@ fn host_without_port(server: &str) -> String {
     }
 }
 
-/// The public key the clients must use: the one given with `-k`, or else `id_ed25519.pub` in the working
-/// directory of hbbs (`-k _` and no `-k` both use the key pair of the working directory).
+/// The public key the clients must use: the one of `-k`, or else `id_ed25519.pub` in the working directory of
+/// hbbs (`-k _` and no `-k` both use the key pair of the working directory).
 fn server_public_key() -> Option<String> {
     let given = env::var("KEY").unwrap_or_default();
-    let given = given.trim();
-    if !given.is_empty() && given != "_" && given != "-" {
-        return Some(given.to_string());
+    match given.trim() {
+        "" | "_" | "-" => public_half(&std::fs::read_to_string("id_ed25519.pub").ok()?),
+        given => public_half(given),
     }
-    std::fs::read_to_string("id_ed25519.pub")
-        .ok()
-        .map(|k| k.trim().to_string())
-        .filter(|k| !k.is_empty())
+}
+
+/// The public key of an Ed25519 key in base64. hbbs also accepts a **private** key with `-k` (see
+/// `get_server_sk`): its second half is the public key, and the rest must never leave the server. Anything that
+/// is not a key gives `None` rather than being returned as it is.
+fn public_half(key: &str) -> Option<String> {
+    const PUBLIC_KEY_BYTES: usize = 32;
+    const SECRET_KEY_BYTES: usize = 64;
+    let bytes = BASE64_STANDARD.decode(key.trim()).ok()?;
+    match bytes.len() {
+        PUBLIC_KEY_BYTES => Some(BASE64_STANDARD.encode(bytes)),
+        SECRET_KEY_BYTES => Some(BASE64_STANDARD.encode(&bytes[SECRET_KEY_BYTES / 2..])),
+        _ => None,
+    }
 }
 
 /// Encodes the server settings the way the RustDesk clients import them: the JSON of the four values in
@@ -3497,6 +3527,56 @@ mod settings_tests {
         assert_eq!(host_without_port("192.0.2.7:21117"), "192.0.2.7");
         assert_eq!(host_without_port("[2001:db8::1]:21117"), "[2001:db8::1]");
         assert_eq!(host_without_port("2001:db8::1"), "2001:db8::1");
+    }
+
+    /// The port of hbbs is kept when the clients cannot guess it.
+    #[test]
+    fn id_server_keeps_a_custom_port() {
+        for port in ["", "21116"] {
+            assert_eq!(
+                id_server_address("rd.example.org:21117", port),
+                "rd.example.org"
+            );
+        }
+        assert_eq!(
+            id_server_address("rd.example.org:21117", "31116"),
+            "rd.example.org:31116"
+        );
+        assert_eq!(
+            id_server_address("rd.example.org", "31116"),
+            "rd.example.org:31116"
+        );
+        assert_eq!(
+            id_server_address("[2001:db8::1]:21117", "31116"),
+            "[2001:db8::1]:31116"
+        );
+        assert_eq!(
+            id_server_address("2001:db8::1", "31116"),
+            "[2001:db8::1]:31116"
+        );
+    }
+
+    /// `-k` may hold a private key: only its public half is returned, and nothing that is not a key.
+    #[test]
+    fn a_private_key_never_leaves_the_server() {
+        let secret: Vec<u8> = (0..64).collect();
+        let private_key = BASE64_STANDARD.encode(&secret);
+        let public_key = BASE64_STANDARD.encode(&secret[32..]);
+        assert_eq!(
+            public_half(&private_key).as_deref(),
+            Some(public_key.as_str())
+        );
+        assert_eq!(
+            public_half(&public_key).as_deref(),
+            Some(public_key.as_str())
+        );
+        assert_eq!(
+            public_half(&format!("{public_key}\n")).as_deref(),
+            Some(public_key.as_str())
+        );
+        for not_a_key in ["", "not a key", "c2hvcnQ=", &private_key[..80]] {
+            assert_eq!(public_half(not_a_key), None, "{not_a_key:?}");
+        }
     }
 
     /// The settings decode the way the client decodes them (reverse, then URL-safe base64).
