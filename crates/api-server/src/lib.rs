@@ -917,6 +917,8 @@ fn is_valid_web_client_url(value: &str) -> bool {
 ///
 /// The ID server is taken from the first relay server given to hbbs (`-r`), so hbbs must be started with
 /// the public address of the server for `id_server` and `config` to be set.
+///
+/// `download_page` is the only value taken from `s3config.toml`, which also holds the S3 credentials.
 #[openapi(tag = "webconsole")]
 #[get("/api/client-config", format = "application/json")]
 async fn client_config(
@@ -943,10 +945,28 @@ async fn client_config(
         key,
         config,
         client_version: latest_official_client_version().await,
+        download_page: get_software_download_page()
+            .await
+            .ok()
+            .and_then(|page| custom_download_page(&page)),
         logged_in_only: env::var("LOGGED_IN_ONLY")
             .unwrap_or_default()
             .eq_ignore_ascii_case("Y"),
     })
+}
+
+/// `Page` of `s3config.toml` when the administrator has set a page of their own, `None` when it is empty or
+/// still the default. The console makes a link of it, so anything but an `http(s)` URL with a host is refused:
+/// the file can be edited by hand, without the validation of the settings page.
+fn custom_download_page(page: &str) -> Option<String> {
+    const DEFAULT_PAGE: &str = "https://github.com/rustdesk/rustdesk/releases/latest";
+    let page = page.trim();
+    if page.trim_end_matches('/') == DEFAULT_PAGE {
+        return None;
+    }
+    let url = url::Url::parse(page).ok()?;
+    (matches!(url.scheme(), "http" | "https") && url.host_str().is_some_and(|h| !h.is_empty()))
+        .then(|| url.to_string())
 }
 
 /// The first relay server given to hbbs (`-r` / `--relay-servers`, or `RELAY` in the environment).
@@ -3500,6 +3520,33 @@ mod settings_tests {
         assert_eq!(value["relay"], "rd.example.org:21117");
         assert_eq!(value["api"], "https://api.example.org");
         assert_eq!(value["key"], "G4XLyXsG76Fcu2IbsseXFv6toww8Xd76FnnIb9dnl6s=");
+    }
+
+    /// Only a page set by the administrator is offered, and only when it can safely be a link.
+    #[test]
+    fn download_page_of_the_administrator() {
+        assert_eq!(
+            custom_download_page(" https://desk.example.org/get ").as_deref(),
+            Some("https://desk.example.org/get")
+        );
+        for page in [
+            "",
+            "https://github.com/rustdesk/rustdesk/releases/latest",
+            "https://github.com/rustdesk/rustdesk/releases/latest/",
+            "javascript:alert(1)",
+            "desk.example.org",
+            "https://",
+        ] {
+            assert_eq!(custom_download_page(page), None, "{page:?}");
+        }
+        // the page of the shipped file is the default one: a change there must be made here too
+        let shipped = include_str!("../s3config.toml");
+        let page = shipped
+            .lines()
+            .find_map(|l| l.strip_prefix("Page = "))
+            .unwrap()
+            .trim_matches('"');
+        assert_eq!(custom_download_page(page), None);
     }
 
     /// Only a plain version is taken from the GitHub redirect.

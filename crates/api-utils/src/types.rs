@@ -995,6 +995,9 @@ pub struct ClientConfigResponse {
     pub config: Option<String>,
     /// Version of the latest official RustDesk client release, `null` when it cannot be found.
     pub client_version: Option<String>,
+    /// Download page of the client of this server: `Page` of `s3config.toml`. `null` when it is empty, not an
+    /// http(s) URL, or still the default (the releases of the official client).
+    pub download_page: Option<String>,
     /// hbbs runs with `--logged-in-only`: a client must be signed in to control a device.
     pub logged_in_only: bool,
 }

@@ -71,6 +71,9 @@ export default {
     noRelay: 'O endereço público do servidor é desconhecido: inicie o hbbs com -r <endereço público> para configurar os clientes a partir daqui. Os valores abaixo podem ser copiados na mesma.',
     noKey: 'Não foi possível ler a chave pública do servidor (id_ed25519.pub). Os valores abaixo podem ser copiados na mesma.',
     platforms: { windows: 'Windows', macos: 'macOS', linux: 'Linux', mobile: 'Android / iOS' },
+    ownClient: 'Obter o cliente deste servidor', openDownloadPage: 'Abrir a página de transferência',
+    ownClientHint: 'Transfira-o a partir desta página e instale-o: foi feito para este servidor.',
+    otherWays: 'Outras formas, com o cliente oficial do RustDesk',
     newInstall: 'Nova instalação', download: 'Transfira o RustDesk:', releasePage: 'versão mais recente',
     renameTo: 'Mude o nome do instalador para:', runIt: 'Execute-o: já está configurado para este servidor.',
     thenConfigure: 'Instale-o e depois configure-o como abaixo.',
@@ -129,7 +132,7 @@ export default {
     unsaved: 'Há alterações por guardar.', secretShow: 'Mostrar o segredo', secretHide: 'Ocultar o segredo',
     s3: {
       intro: 'De onde são transferidos os clientes de ambiente de trabalho. O servidor assina uma ligação temporária para os ficheiros de um bucket compatível com S3.',
-      Page: 'Página de versões', PageHelp: 'A página da última versão; deve redirecionar para um URL que contenha o número da versão.',
+      Page: 'Página de versões', PageHelp: 'A página onde os utilizadores transferem o cliente. Indique a sua própria página para a apresentar primeiro em «Adicionar um dispositivo».',
       Endpoint: 'Ponto de acesso', EndpointHelp: 'URL do armazenamento compatível com S3, p. ex. https://s3.eu-west-1.amazonaws.com',
       Region: 'Região', RegionHelp: 'Região do armazenamento, p. ex. eu-west-1.',
       AccessKey: 'Chave de acesso', SecretKey: 'Chave secreta', Bucket: 'Bucket',

@@ -24,63 +24,76 @@ The values come from GET /api/client-config.
             <p v-if="loading" class="mt-4 text-sm text-gray-600">{{ t('addDevice.loading') }}</p>
             <p v-else-if="loadFailed" role="alert" class="mt-4 text-sm text-red-700">{{ t('addDevice.loadFailed') }}</p>
             <template v-else-if="cfg">
-              <p v-if="!cfg.config" role="alert" class="mt-4 rounded-md bg-amber-50 p-3 text-sm text-amber-800">
-                {{ cfg.id_server ? t('addDevice.noKey') : t('addDevice.noRelay') }}
-              </p>
+              <!-- The client of this server, when the administrator has set a download page -->
+              <section v-if="cfg.download_page" class="mt-4" data-test="own-client">
+                <h4 class="font-semibold text-gray-900">{{ t('addDevice.ownClient') }}</h4>
+                <p class="mt-2 text-sm text-gray-700">{{ t('addDevice.ownClientHint') }}</p>
+                <a :href="cfg.download_page" target="_blank" rel="noopener noreferrer"
+                  class="mt-3 inline-block rounded-md bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-500">{{ t('addDevice.openDownloadPage') }}</a>
+                <p class="mt-2 break-all text-xs text-gray-500">{{ cfg.download_page }}</p>
+              </section>
 
-              <div class="mt-4 flex flex-wrap gap-1 border-b border-gray-200" role="tablist">
-                <button v-for="p in platforms" :key="p" type="button" role="tab" :aria-selected="platform === p"
-                  @click="platform = p"
-                  :class="[platform === p ? 'border-indigo-600 text-indigo-600' : 'border-transparent text-gray-600 hover:text-gray-900',
-                    'border-b-2 px-3 py-2 text-sm font-medium']">{{ t('addDevice.platforms.' + p) }}</button>
-              </div>
+              <!-- The official client: folded under "other ways" when the server has its own -->
+              <component :is="cfg.download_page ? 'details' : 'div'" :class="{ 'mt-6': cfg.download_page }" data-test="official-client">
+                <summary v-if="cfg.download_page" class="cursor-pointer font-semibold text-gray-900">{{ t('addDevice.otherWays') }}</summary>
+                <p v-if="!cfg.config" role="alert" class="mt-4 rounded-md bg-amber-50 p-3 text-sm text-amber-800">
+                  {{ cfg.id_server ? t('addDevice.noKey') : t('addDevice.noRelay') }}
+                </p>
 
-              <!-- New install -->
-              <section class="mt-4">
-                <h4 class="font-semibold text-gray-900">{{ t('addDevice.newInstall') }}</h4>
-                <ol class="mt-2 list-decimal space-y-2 pl-5 text-sm text-gray-700">
-                  <li>
-                    {{ t('addDevice.download') }}
-                    <span class="inline-flex flex-wrap gap-x-3">
-                      <a v-for="link in downloads" :key="link.label" :href="link.url" target="_blank" rel="noopener noreferrer"
-                        class="text-indigo-600 hover:underline">{{ link.label }}</a>
-                    </span>
-                  </li>
-                  <template v-if="platform === 'windows' && cfg.config">
+                <div class="mt-4 flex flex-wrap gap-1 border-b border-gray-200" role="tablist">
+                  <button v-for="p in platforms" :key="p" type="button" role="tab" :aria-selected="platform === p"
+                    @click="platform = p"
+                    :class="[platform === p ? 'border-indigo-600 text-indigo-600' : 'border-transparent text-gray-600 hover:text-gray-900',
+                      'border-b-2 px-3 py-2 text-sm font-medium']">{{ t('addDevice.platforms.' + p) }}</button>
+                </div>
+
+                <!-- New install -->
+                <section class="mt-4">
+                  <h4 class="font-semibold text-gray-900">{{ t('addDevice.newInstall') }}</h4>
+                  <ol class="mt-2 list-decimal space-y-2 pl-5 text-sm text-gray-700">
                     <li>
-                      {{ t('addDevice.renameTo') }}
-                      <CopyField :value="installerName" data-test="installer-name" />
+                      {{ t('addDevice.download') }}
+                      <span class="inline-flex flex-wrap gap-x-3">
+                        <a v-for="link in downloads" :key="link.label" :href="link.url" target="_blank" rel="noopener noreferrer"
+                          class="text-indigo-600 hover:underline">{{ link.label }}</a>
+                      </span>
                     </li>
-                    <li>{{ t('addDevice.runIt') }}</li>
-                  </template>
-                  <li v-else-if="platform === 'mobile'">{{ t('addDevice.mobileStores') }}</li>
-                  <li v-if="platform !== 'windows' || !cfg.config">{{ t('addDevice.thenConfigure') }}</li>
-                </ol>
-                <details v-if="cfg.config && platform !== 'mobile'" class="mt-3 text-sm text-gray-700">
-                  <summary class="cursor-pointer font-medium text-gray-900">{{ t('addDevice.scripted') }}</summary>
-                  <p class="mt-2">{{ platform === 'windows' ? t('addDevice.scriptedHintWindows') : t('addDevice.scriptedHint') }}</p>
-                  <CopyField v-if="platform === 'windows'" class="mt-2" value="rustdesk.exe --silent-install" />
-                  <CopyField class="mt-2" :value="configCommand" data-test="config-command" />
-                </details>
-              </section>
-
-              <!-- Already installed -->
-              <section class="mt-6">
-                <h4 class="font-semibold text-gray-900">{{ t('addDevice.alreadyInstalled') }}</h4>
-                <template v-if="cfg.config">
-                  <p class="mt-2 text-sm text-gray-700">{{ t('addDevice.importHint') }}</p>
-                  <CopyField class="mt-2" :value="cfg.config" :label="t('addDevice.copySettings')" data-test="settings-code" />
-                </template>
-                <details class="mt-3 text-sm text-gray-700" :open="!cfg.config">
-                  <summary class="cursor-pointer font-medium text-gray-900">{{ t('addDevice.byHand') }}</summary>
-                  <dl class="mt-2 grid grid-cols-[auto_1fr] items-center gap-x-4 gap-y-2">
-                    <template v-for="row in manualRows" :key="row.label">
-                      <dt class="text-gray-600">{{ row.label }}</dt>
-                      <dd><CopyField v-if="row.value" :value="row.value" /><span v-else class="text-gray-400">{{ t('addDevice.unknown') }}</span></dd>
+                    <template v-if="platform === 'windows' && cfg.config">
+                      <li>
+                        {{ t('addDevice.renameTo') }}
+                        <CopyField :value="installerName" data-test="installer-name" />
+                      </li>
+                      <li>{{ t('addDevice.runIt') }}</li>
                     </template>
-                  </dl>
-                </details>
-              </section>
+                    <li v-else-if="platform === 'mobile'">{{ t('addDevice.mobileStores') }}</li>
+                    <li v-if="platform !== 'windows' || !cfg.config">{{ t('addDevice.thenConfigure') }}</li>
+                  </ol>
+                  <details v-if="cfg.config && platform !== 'mobile'" class="mt-3 text-sm text-gray-700">
+                    <summary class="cursor-pointer font-medium text-gray-900">{{ t('addDevice.scripted') }}</summary>
+                    <p class="mt-2">{{ platform === 'windows' ? t('addDevice.scriptedHintWindows') : t('addDevice.scriptedHint') }}</p>
+                    <CopyField v-if="platform === 'windows'" class="mt-2" value="rustdesk.exe --silent-install" />
+                    <CopyField class="mt-2" :value="configCommand" data-test="config-command" />
+                  </details>
+                </section>
+
+                <!-- Already installed -->
+                <section class="mt-6">
+                  <h4 class="font-semibold text-gray-900">{{ t('addDevice.alreadyInstalled') }}</h4>
+                  <template v-if="cfg.config">
+                    <p class="mt-2 text-sm text-gray-700">{{ t('addDevice.importHint') }}</p>
+                    <CopyField class="mt-2" :value="cfg.config" :label="t('addDevice.copySettings')" data-test="settings-code" />
+                  </template>
+                  <details class="mt-3 text-sm text-gray-700" :open="!cfg.config">
+                    <summary class="cursor-pointer font-medium text-gray-900">{{ t('addDevice.byHand') }}</summary>
+                    <dl class="mt-2 grid grid-cols-[auto_1fr] items-center gap-x-4 gap-y-2">
+                      <template v-for="row in manualRows" :key="row.label">
+                        <dt class="text-gray-600">{{ row.label }}</dt>
+                        <dd><CopyField v-if="row.value" :value="row.value" /><span v-else class="text-gray-400">{{ t('addDevice.unknown') }}</span></dd>
+                      </template>
+                    </dl>
+                  </details>
+                </section>
+              </component>
 
               <p class="mt-6 rounded-md bg-gray-50 p-3 text-sm text-gray-700">{{ cfg.logged_in_only ? t('addDevice.loginNoteLoggedInOnly') : t('addDevice.loginNote') }}</p>
             </template>
@@ -111,6 +124,8 @@ interface ClientConfig {
   key: string | null;
   config: string | null;
   client_version: string | null;
+  /** The administrator's own download page, null when none is set. */
+  download_page: string | null;
   logged_in_only: boolean;
 }
 

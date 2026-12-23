@@ -11,12 +11,26 @@ function decodeSettings(code: string): Record<string, string> {
   return JSON.parse(Buffer.from(reversed, 'base64').toString('utf8'));
 }
 
-async function openDialog(page: Page) {
+async function openDialog(page: Page, unfold = true) {
   await page.getByRole('link', { name: 'Devices', exact: true }).click();
   await page.getByRole('button', { name: 'Add a device' }).click();
   const dialog = page.locator('[data-test=add-device]');
-  await expect(dialog.getByRole('tab', { name: 'Windows' })).toBeVisible();
+  const official = dialog.locator('[data-test=official-client]');
+  await expect(official).toBeVisible();
+  // a server with its own download page folds the official client
+  if (unfold && await official.evaluate((e) => e.tagName === 'DETAILS')) {
+    await dialog.getByText('Other ways, with the official RustDesk client').click();
+  }
+  if (unfold) await expect(dialog.getByRole('tab', { name: 'Windows' })).toBeVisible();
   return dialog;
+}
+
+/** Answers `/api/client-config` with the values of the server, but this download page. */
+async function withDownloadPage(page: Page, downloadPage: string | null) {
+  await page.route('**/api/client-config', async (route) => {
+    const response = await route.fetch();
+    await route.fulfill({ response, json: { ...(await response.json()), download_page: downloadPage } });
+  });
 }
 
 test('the dialog shows the settings of the server and a code that decodes to them', async ({ page, request, baseURL }) => {
@@ -74,4 +88,23 @@ test('Close and Escape close the dialog', async ({ page }) => {
   dialog = await openDialog(page);
   await page.keyboard.press('Escape');
   await expect(dialog).toBeHidden();
+});
+
+test('a download page of the server comes first and folds the official client', async ({ page }) => {
+  await withDownloadPage(page, 'https://desk.example.org/get');
+  await login(page);
+  const dialog = await openDialog(page, false);
+  await expect(dialog.getByRole('link', { name: 'Open the download page' })).toHaveAttribute('href', 'https://desk.example.org/get');
+  await expect(dialog.getByRole('tab', { name: 'Windows' })).toBeHidden();
+  await dialog.getByText('Other ways, with the official RustDesk client').click();
+  await expect(dialog.getByRole('tab', { name: 'Windows' })).toBeVisible();
+  await expect(dialog.locator('[data-test=settings-code]')).toBeVisible();
+});
+
+test('without a download page the official client is shown directly', async ({ page }) => {
+  await withDownloadPage(page, null);
+  await login(page);
+  const dialog = await openDialog(page, false);
+  await expect(dialog.locator('[data-test=own-client]')).toHaveCount(0);
+  await expect(dialog.getByRole('tab', { name: 'Windows' })).toBeVisible();
 });

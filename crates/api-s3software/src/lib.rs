@@ -142,7 +142,7 @@ pub fn validate_config_toml(content: &str) -> (Vec<String>, Vec<String>) {
     if !is_http(&s.endpoint) {
         errors.push("`Endpoint` must be an absolute http(s) URL.".into());
     }
-    // `Page` is only used to find the latest version number: it may stay empty if the keys are fixed
+    // `Page` is the download page (`/api/software/download`, "Add a device" in the console): it may stay empty
     if !s.page.is_empty() && !is_http(&s.page) {
         errors.push("`Page` must be an absolute http(s) URL.".into());
     }

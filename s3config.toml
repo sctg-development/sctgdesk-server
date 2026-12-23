@@ -1,8 +1,8 @@
 # All the fields are required
 [s3config]
-# The latest release page of the software
-# This page must redirect to an URL that contains the version number
-# Example: https://github.com/rustdesk/rustdesk/releases/tag/1.2.3-2
+# The page where the users download the client
+# Set it to your own page to offer your client first in "Add a device" (Devices page of the console)
+# The default is the latest release of the official client
 Page = "https://github.com/rustdesk/rustdesk/releases/latest"
 
 # The endpoint of the S3 compatible storage
