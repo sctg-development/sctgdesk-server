@@ -2,7 +2,8 @@ rustdesk-server (1.1.16-sctg.15) UNRELEASED; urgency=medium
 
   * add chinese translation in the web comsole - contribution of jannanyiye
   * add a "Add a device" dialog in the web console - contribution of jameswech
-  
+  * security : fix in oauth2
+
 rustdesk-server (1.1.16-sctg.14) UNRELEASED; urgency=medium
 
   * fix issue #110 (follow-up) - web console: the edit-user dialog could show the first group instead of the user's own (the group list answered after the user) and saving another field then moved the user back to it. Both answers are now awaited, the user list is reloaded after a save and has a Group column. Cancel of the edit-group dialog did nothing (event name mismatch).
