@@ -10,8 +10,12 @@ This website use:
         <!-- ====== Table Section Start -->
         <section class="bg-white dark:bg-dark">
           <div class="container mx-auto">
-            <div v-if="webClientAvailable()" class="mb-4 flex justify-end">
-              <button type="button" @click="openWebClient()"
+            <div class="mb-4 flex justify-end gap-2">
+              <button type="button" @click="addingDevice = true"
+                class="rounded-md bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-500">
+                {{ t('devices.addDevice') }}
+              </button>
+              <button v-if="webClientAvailable()" type="button" @click="openWebClient()"
                 class="rounded-md bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-500">
                 {{ t('devices.openWebClient') }}
               </button>
@@ -95,6 +99,7 @@ This website use:
           @modalOk="deletePeer()" @modalCancel="toDelete = null">
           <p class="text-sm text-gray-700">{{ t('devices.confirmDelete', { device: toDelete.info?.hostname || toDelete.id, id: toDelete.id }) }}</p>
         </Modal>
+        <AddDeviceDialog v-if="addingDevice" @close="addingDevice = false" />
         <p v-if="deleteMessage" role="status" class="mt-3 text-sm" :class="deleteFailed ? 'text-red-700' : 'text-green-700'">{{ deleteMessage }}</p>
 </template>
 <script setup lang="ts">
@@ -107,6 +112,7 @@ import { t } from '@/i18n';
 import Modal from '@/components/Modal.vue';
 import { apiRequest } from '@/utilities/http';
 import ConnectButtons from '@/components/ConnectButtons.vue';
+import AddDeviceDialog from '@/components/AddDeviceDialog.vue';
 import { openWebClient, webClientAvailable } from '@/utilities/webclient';
 
 const userStore = useUserStore();
@@ -117,6 +123,8 @@ const peers = ref([] as Peer[]);
 const isAdmin = computed(() => !!userStore.user?.admin);
 /** The device waiting for the confirmation of its deletion. */
 const toDelete = ref<Peer | null>(null);
+/** The "Add a device" dialog is open. */
+const addingDevice = ref(false);
 const deleteMessage = ref('');
 const deleteFailed = ref(false);
 

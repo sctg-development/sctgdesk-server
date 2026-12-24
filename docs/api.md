@@ -22,6 +22,7 @@ RustDesk clients (login, address books, heartbeat, system info, audit), the ones
 | `/api/device-group/accessible` | the groups, by name, for the "accessible devices" tab of the clients |
 | `/api/peers*`, `/api/heartbeat`, `/api/sysinfo`, `/api/audit`, `/api/stategies` | peers and their reports |
 | `/api/software/*` | version and download endpoints, below |
+| `GET /api/client-config` | signed-in users: what a client needs to use this server (addresses, public key, settings code), and `download_page`, the `Page` of `s3config.toml` when it is not the default |
 
 ## Access control
 
@@ -59,7 +60,7 @@ check. Do not rely on it to hide the existence of a device from a user that want
 | `POST /api/software/version/latest` | current RustDesk clients: same request and response as `api.rustdesk.com/version/latest`; the body, device fingerprint included, is ignored and not logged |
 | `GET /api/software/releases/latest` | redirects to `/api/software/releases/tag/<version>`; imitates GitHub's "latest release" |
 | `GET /api/software/releases/tag/<version>` | the target of the redirect |
-| `GET /api/software/download` | redirects to the download page |
+| `GET /api/software/download` | redirects to the download page (`Page` of `s3config.toml`) |
 | `GET /api/software/version/server` | version of the server and of the latest client |
 
 The client download links, the latest client version and the download page come from `s3config.toml` (see
