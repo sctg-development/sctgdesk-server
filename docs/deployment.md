@@ -185,12 +185,14 @@ logged in."; with a token the API refuses, "Your session expired."; and "login s
 not answer. The API must therefore be reachable by `hbbs` on the `--api-port` it was given.
 
 Sessions are stored in the database (a hash of the token, 90 days): restarting `hbbs` does not log anybody out.
+Disabling or deleting a user ends its sessions at once, and a change of role applies to its next request.
 
 ## Users, groups and the console
 
 Open `http://<server>:21114/` (or your TLS address), log in as `admin` with the default password `Hello,world!` and
 **change it at once**: it is public. The console manages users, groups, devices and address books (read-only,
-read-write or admin rules per user or group). The API reference is at `/api/doc/` and in
+read-write or admin rules per user or group). The default `admin` is only created in a database without users: once
+deleted it does not come back, and the last active administrator cannot be deleted, disabled or demoted. The API reference is at `/api/doc/` and in
 [REST API](api.md).
 
 ## Login with OpenID Connect and OAuth2
