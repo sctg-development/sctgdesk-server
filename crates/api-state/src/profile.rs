@@ -26,7 +26,9 @@ use sqlx::Row;
 use utils::{UserProfile, UserProfileUpdate};
 
 /// The languages of the console.
-pub const LANGUAGES: [&str; 6] = ["en-US", "fr-FR", "de-DE", "es-ES", "pt-PT", "it-IT"];
+pub const LANGUAGES: [&str; 7] = [
+    "en-US", "fr-FR", "de-DE", "es-ES", "pt-PT", "it-IT", "zh-CN",
+];
 /// The biggest avatar kept, once decoded. The console shrinks pictures before sending them.
 pub const MAX_AVATAR_BYTES: usize = 256 * 1024;
 /// The shortest password accepted when a user changes it.
@@ -310,6 +312,18 @@ mod tests {
             .unwrap();
         assert_eq!(p.avatar.as_deref(), Some(PNG));
         assert_eq!(p.language.as_deref(), Some("fr-FR"));
+        // The Simplified Chinese console locale is a valid profile language.
+        let p = state
+            .user_profile_update(
+                &id,
+                UserProfileUpdate {
+                    avatar: None,
+                    language: Some("zh-CN".into()),
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(p.language.as_deref(), Some("zh-CN"));
         // an absent field is kept
         let p = state
             .user_profile_update(
