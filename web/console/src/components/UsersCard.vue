@@ -146,6 +146,8 @@ import EditUser from '@/components/EditUser.vue';
 import { getUsers } from '@/utilities/api';
 import ClipboardButton from './ClipboardButton.vue';
 const userStore = useUserStore();
+// the `msg` of the API when it keeps the last active administrator (user_change_error in crates/api-server)
+const LAST_ADMIN = 'error: The last active administrator must be kept';
 const users = ref([]);
 const bModalAddUser = ref(false);
 const bModalEditUser = ref(false);
@@ -213,7 +215,7 @@ function toggle_user(username: string, uuid: string, activate: boolean): void {
             refresh_users();
         }
         else {
-            alert(t(activate ? 'admin.users.activateFailed' : 'admin.users.deactivateFailed', { name: username }));
+            alert(response.data.msg == LAST_ADMIN ? t('admin.users.lastAdmin') : t(activate ? 'admin.users.activateFailed' : 'admin.users.deactivateFailed', { name: username }));
         }
     });
 }
@@ -245,7 +247,7 @@ function delete_user(uuid: string): void {
                 refresh_users();
             }
             else {
-                alert(t('admin.users.deleteFailed'));
+                alert(t(response.data.msg == LAST_ADMIN ? 'admin.users.lastAdmin' : 'admin.users.deleteFailed'));
             }
         });
     }

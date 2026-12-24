@@ -36,6 +36,7 @@ export default {
       "mismatch": "Passwort und Bestätigung stimmen nicht überein",
       "addFailed": "Benutzer konnte nicht hinzugefügt werden",
       "updateFailed": "Benutzer konnte nicht aktualisiert werden",
+      "lastAdmin": "Der letzte aktive Administrator kann nicht gelöscht, deaktiviert oder herabgestuft werden. Ernennen Sie zuerst einen anderen Administrator.",
       "activateFailed": "Benutzer {name} konnte nicht aktiviert werden",
       "deactivateFailed": "Benutzer {name} konnte nicht deaktiviert werden",
       "confirmDelete": "Möchten Sie diesen Benutzer wirklich löschen?",
