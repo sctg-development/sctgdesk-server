@@ -28,6 +28,7 @@ request, and plain HTTP to the API. They exist because each of these failed in p
 | `a_malformed_bearer_token_does_not_stop_the_server` | one request with `Authorization: Bearer x` aborted the whole process (the API server runs inside `hbbs`) |
 | `logged_in_only_answers_when_the_api_server_is_unreachable` | with `--logged-in-only` the client waited forever for an answer |
 | `logged_in_only_checks_tokens_on_the_configured_api_port` | the token check ignored `--api-port` and called port 21114 |
+| `the_web_client_is_told_whether_a_login_is_required` | a web client that offers to connect although `hbbs` refuses signed-out users |
 | `key_exchange_works_with_the_official_client_logic` | a change that breaks the official client's handshake |
 | `a_group_is_deleted_only_when_it_has_no_user` | deleting a group answered 200 whatever happened and left its users pointing at a group that no longer exists; it now needs no body, answers 404 / 409 |
 | `a_session_survives_a_restart` | every restart of `hbbs` logged all users out (the sessions were only in memory); also checks `/api/device-group/accessible` and that a logout is final |
@@ -35,8 +36,8 @@ request, and plain HTTP to the API. They exist because each of these failed in p
 `hbbs` listens on fixed ports (21115, 21116, 21118), so these tests run one after the other and need the ports free:
 stop a local `hbbs` first.
 
-They are checked to fail without the fixes: with the previous code the first three fail (the server aborts, or no
-answer within 15 s). The last one is a guard and passes on both.
+They are checked to fail without the fixes: with the previous code the first four fail (the server aborts, no
+answer within 15 s, or a missing field). The last one is a guard and passes on both.
 
 This does not replace a test with a released official client, which is still done by hand after an upstream sync or a
 change in `rendezvous_server.rs`.

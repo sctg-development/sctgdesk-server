@@ -437,6 +437,26 @@ async fn logged_in_only_checks_tokens_on_the_configured_api_port() {
     );
 }
 
+/// The web client asks before anybody is signed in, and shows only its login when the answer is true.
+#[hbb_common::tokio::test(crate = "hbb_common::tokio")]
+async fn the_web_client_is_told_whether_a_login_is_required() {
+    let _lock = ONE_SERVER_AT_A_TIME
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let cases: [(&[&str], &[(&str, &str)], bool); 3] = [
+        (&[], &[], false),
+        (&["--logged-in-only"], &[], true),
+        (&[], &[("LOGGED_IN_ONLY", "y")], true),
+    ];
+    for (args, env, expected) in cases {
+        let server = Server::start(args, env);
+        let (status, answer) = server.http("GET", "/api/webclient", None, "");
+        assert_eq!(status, 200, "{answer}");
+        let answer: serde_json::Value = serde_json::from_str(&answer).unwrap();
+        assert_eq!(answer["login_required"], expected, "{args:?} {env:?}");
+    }
+}
+
 // ---- the history of the connections, with the protocol of the RustDesk clients (issue #29) ----
 
 fn audit_json(body: &str) -> serde_json::Value {

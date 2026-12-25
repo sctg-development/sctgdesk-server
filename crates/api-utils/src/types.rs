@@ -977,6 +977,8 @@ pub struct ChangePasswordRequest {
 #[derive(Serialize, Debug, JsonSchema)]
 pub struct WebClientResponse {
     pub url: Option<String>,
+    /// hbbs runs with `--logged-in-only`: the web client shows only its login until the user signs in.
+    pub login_required: bool,
 }
 
 /// Answer of `GET /api/client-config`: what a RustDesk client needs to use this server.
