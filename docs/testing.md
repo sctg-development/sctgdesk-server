@@ -30,6 +30,10 @@ request, and plain HTTP to the API. They exist because each of these failed in p
 | `logged_in_only_checks_tokens_on_the_configured_api_port` | the token check ignored `--api-port` and called port 21114 |
 | `key_exchange_works_with_the_official_client_logic` | a change that breaks the official client's handshake |
 | `a_group_is_deleted_only_when_it_has_no_user` | deleting a group answered 200 whatever happened and left its users pointing at a group that no longer exists; it now needs no body, answers 404 / 409 |
+| `a_device_on_websocket_is_reached_from_tcp_and_websocket` | a device with "Use WebSocket" registered but was never reached (`hbbs` wrote to it over UDP), and two WebSocket controllers behind one address got each other's answers |
+| `a_device_on_tcp_is_reached` | the same with "Disable UDP", on the encrypted connection |
+| `a_device_moves_between_connections_and_udp` | an old connection, or a request without the uuid and key, that takes a device offline or moves it |
+| `a_device_on_websocket_stays_online_as_long_as_it_answers_the_heartbeats` | the connection of a device closed after 30 s, or a dead one that stays online (this test takes 50 s) |
 | `a_session_survives_a_restart` | every restart of `hbbs` logged all users out (the sessions were only in memory); also checks `/api/device-group/accessible` and that a logout is final |
 
 `hbbs` listens on fixed ports (21115, 21116, 21118), so these tests run one after the other and need the ports free:
