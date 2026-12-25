@@ -1763,7 +1763,6 @@ export interface components {
             memory?: string | null;
             os?: string | null;
             username?: string | null;
-            uuid?: string | null;
             version?: string | null;
             ip?: string | null;
         };

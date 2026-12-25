@@ -43,7 +43,7 @@ lists are the two ends of the same links: a group always reaches itself. Users t
 |---|---|
 | `GET /api/users` | the users of their group and of the groups their group may connect to |
 | `GET /api/device-group/accessible` | those groups |
-| `GET /api/peers` | the devices of those users: a device belongs to the user who last logged in on it |
+| `GET /api/peers` | the devices of those users: a device belongs to the user who last logged in on it; its uuid is never returned, not even to an administrator |
 
 `/api/peers/count/*` and `/api/peers/cpus` are for administrators, and a user cannot change their own rights or status
 (`PUT /api/user` ignores `is_admin` and `status` unless the caller is an administrator). Administrators see everything.

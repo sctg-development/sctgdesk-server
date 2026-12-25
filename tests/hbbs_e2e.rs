@@ -1388,3 +1388,79 @@ async fn a_group_is_deleted_only_when_it_has_no_user() {
         404
     );
 }
+
+/// The server accepts the uuid of a device as proof of being that device (`/api/sysinfo`, `/api/heartbeat`,
+/// `RegisterPk`). Before the fix `GET /api/peers` gave it to every user who could see the device.
+#[hbb_common::tokio::test(crate = "hbb_common::tokio")]
+async fn the_uuid_of_a_device_is_not_given_to_any_user() {
+    let _lock = ONE_SERVER_AT_A_TIME
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let server = Server::start(&[], &[]);
+    let admin = login(&server, "admin", "Hello,world!", "ADMIN");
+    for user in ["alice", "bob"] {
+        let body = format!(
+            r#"{{"name":"{user}","password":"pw-{user}-123","confirm-password":"pw-{user}-123","email":"{user}@x.org","is_admin":false,"group_name":"Default"}}"#
+        );
+        assert_eq!(server.http("POST", "/api/user", Some(&admin), &body).0, 200);
+    }
+    let pool = sqlx::sqlite::SqlitePoolOptions::new()
+        .max_connections(1)
+        .connect(&format!("sqlite://{}/db_v2.sqlite3", server.dir.display()))
+        .await
+        .expect("the database of hbbs");
+    // "dXVpZC1h" is the base64 of "uuid-a", which is how a client sends it
+    sqlx::query(
+        "INSERT INTO peer (guid, id, uuid, pk, info) VALUES (randomblob(16), 'PEER_A', CAST('uuid-a' AS BLOB), randomblob(32), '{}')",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let alice = login(&server, "alice", "pw-alice-123", "PEER_A");
+    let bob = login(&server, "bob", "pw-bob-123", "");
+
+    // the reports of the device still work, and the uuid stays in the stored record
+    let sysinfo = r#"{"cpu":"cpu-a","hostname":"host-a","id":"PEER_A","memory":"8GB","os":"linux / Ubuntu","username":"user-a","uuid":"dXVpZC1h","version":"1.5.5"}"#;
+    let (status, answer) = server.http("POST", "/api/sysinfo", None, sysinfo);
+    assert_eq!((status, answer.as_str()), (200, "SYSINFO_UPDATED"));
+    let last_online = || async {
+        sqlx::query_scalar::<_, String>("SELECT last_online FROM peer WHERE id = 'PEER_A'")
+            .fetch_one(&pool)
+            .await
+            .unwrap()
+    };
+    let before = last_online().await;
+    let heartbeat = r#"{"id":"PEER_A","modified_at":0,"uuid":"dXVpZC1h","ver":1005005}"#;
+    assert_eq!(
+        server.http("POST", "/api/heartbeat", None, heartbeat).0,
+        200
+    );
+    assert_ne!(last_online().await, before);
+    let stored: String = sqlx::query_scalar("SELECT info FROM peer WHERE id = 'PEER_A'")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(json(&stored)["uuid"], "dXVpZC1h");
+
+    // bob sees the device of alice, who is in his group
+    for (user, token) in [("alice", &alice), ("bob", &bob), ("admin", &admin)] {
+        let (status, body) = server.http("GET", "/api/peers", Some(token), "");
+        assert_eq!(status, 200, "{user}: {body}");
+        let peers = json(&body);
+        assert_eq!(names(&peers, "id"), ["PEER_A"], "{user}: {body}");
+        let info = &peers["data"][0]["info"];
+        assert!(info.get("uuid").is_none(), "{user}: {body}");
+        assert!(!body.contains("dXVpZC1h"), "{user}: {body}");
+        for (field, value) in [
+            ("cpu", "cpu-a"),
+            ("hostname", "host-a"),
+            ("id", "PEER_A"),
+            ("memory", "8GB"),
+            ("os", "linux / Ubuntu"),
+            ("username", "user-a"),
+            ("version", "1.5.5"),
+        ] {
+            assert_eq!(info[field], value, "{user}: {field}");
+        }
+    }
+}
