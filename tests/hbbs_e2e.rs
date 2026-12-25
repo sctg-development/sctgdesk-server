@@ -1388,3 +1388,342 @@ async fn a_group_is_deleted_only_when_it_has_no_user() {
         404
     );
 }
+
+// ---- devices that registered over WebSocket ("Use WebSocket" in the client) ----
+
+type WsConn = tungstenite::WebSocket<tungstenite::stream::MaybeTlsStream<TcpStream>>;
+
+/// A WebSocket to hbbs, as the reverse proxy opens it for a client at `ip`.
+fn ws_connect(ip: &str) -> WsConn {
+    use tungstenite::client::IntoClientRequest;
+    let mut request = "ws://127.0.0.1:21118/".into_client_request().unwrap();
+    request
+        .headers_mut()
+        .insert("X-Real-IP", ip.parse().unwrap());
+    let (ws, _) = tungstenite::connect(request).unwrap();
+    ws
+}
+
+fn ws_send(ws: &mut WsConn, msg: &RendezvousMessage) {
+    let bytes = msg.write_to_bytes().unwrap();
+    ws.send(tungstenite::Message::Binary(bytes)).unwrap();
+}
+
+/// The next message within `secs`, answering the heartbeats as the client does. None: closed or nothing.
+fn ws_next(ws: &mut WsConn, secs: u64) -> Option<rendezvous_message::Union> {
+    let end = Instant::now() + Duration::from_secs(secs);
+    loop {
+        let left = end.checked_duration_since(Instant::now())?;
+        if let tungstenite::stream::MaybeTlsStream::Plain(s) = ws.get_mut() {
+            s.set_read_timeout(Some(left.max(Duration::from_millis(1))))
+                .unwrap();
+        }
+        match ws.read() {
+            Ok(tungstenite::Message::Binary(b)) if b.is_empty() => {
+                ws.send(tungstenite::Message::Binary(b)).unwrap();
+            }
+            Ok(tungstenite::Message::Binary(b)) => {
+                return RendezvousMessage::parse_from_bytes(&b).unwrap().union;
+            }
+            _ => return None,
+        }
+    }
+}
+
+fn is_closed(ws: &mut WsConn, secs: u64) -> bool {
+    let start = Instant::now();
+    ws_next(ws, secs).is_none() && start.elapsed() < Duration::from_secs(secs)
+}
+
+fn register_pk_msg(id: &str, uuid: &str, pk: &str) -> RendezvousMessage {
+    let mut msg = RendezvousMessage::new();
+    msg.set_register_pk(RegisterPk {
+        id: id.into(),
+        uuid: uuid.to_owned().into(),
+        pk: pk.to_owned().into(),
+        ..Default::default()
+    });
+    msg
+}
+
+/// What `start_tcp` of the client sends: a RegisterPk per connection, never a RegisterPeer.
+fn ws_register(ip: &str, id: &str, uuid: &str) -> (WsConn, register_pk_response::Result) {
+    let mut ws = ws_connect(ip);
+    ws_send(&mut ws, &register_pk_msg(id, uuid, &format!("pk-{uuid}")));
+    match ws_next(&mut ws, 5) {
+        Some(rendezvous_message::Union::RegisterPkResponse(r)) => {
+            let result = r.result.enum_value().unwrap();
+            (ws, result)
+        }
+        other => panic!("expected a RegisterPkResponse, got {other:?}"),
+    }
+}
+
+fn udp_ask(socket: &std::net::UdpSocket, msg: &RendezvousMessage) -> rendezvous_message::Union {
+    socket
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .unwrap();
+    socket
+        .send_to(
+            &msg.write_to_bytes().unwrap(),
+            ("127.0.0.1", RENDEZVOUS_PORT),
+        )
+        .unwrap();
+    udp_next(socket)
+}
+
+fn udp_next(socket: &std::net::UdpSocket) -> rendezvous_message::Union {
+    let mut buf = [0u8; 1500];
+    let n = socket.recv(&mut buf).expect("nothing over UDP");
+    RendezvousMessage::parse_from_bytes(&buf[..n])
+        .unwrap()
+        .union
+        .unwrap()
+}
+
+fn register_peer_msg(id: &str) -> RendezvousMessage {
+    let mut msg = RendezvousMessage::new();
+    msg.set_register_peer(RegisterPeer {
+        id: id.into(),
+        ..Default::default()
+    });
+    msg
+}
+
+fn punch_hole_msg(id: &str, key: &str) -> RendezvousMessage {
+    let mut msg = RendezvousMessage::new();
+    msg.set_punch_hole_request(PunchHoleRequest {
+        id: id.into(),
+        licence_key: key.into(),
+        ..Default::default()
+    });
+    msg
+}
+
+/// What the client answers to a PunchHole when it uses WebSocket, on a connection of its own.
+fn relay_response(id: &str, uuid: &str, to: &PunchHole) -> RendezvousMessage {
+    let mut rr = RelayResponse {
+        socket_addr: to.socket_addr.clone(),
+        uuid: uuid.into(),
+        relay_server: "relay.example.org".into(),
+        version: "1.5.5".into(),
+        ..Default::default()
+    };
+    rr.set_id(id.into());
+    let mut msg = RendezvousMessage::new();
+    msg.set_relay_response(rr);
+    msg
+}
+
+fn expect_punch_hole(got: Option<rendezvous_message::Union>) -> PunchHole {
+    match got {
+        Some(rendezvous_message::Union::PunchHole(ph)) => ph,
+        other => panic!("expected a PunchHole, got {other:?}"),
+    }
+}
+
+/// Asks on the WebSocket port, as a client with "Use WebSocket" does for its list of devices.
+fn online(ids: &[&str]) -> Vec<bool> {
+    let mut msg = RendezvousMessage::new();
+    msg.set_online_request(OnlineRequest {
+        id: "asking".into(),
+        peers: ids.iter().map(|id| id.to_string()).collect(),
+        ..Default::default()
+    });
+    let mut ws = ws_connect("198.51.100.200");
+    ws_send(&mut ws, &msg);
+    match ws_next(&mut ws, 5) {
+        Some(rendezvous_message::Union::OnlineResponse(r)) => (0..ids.len())
+            .map(|i| r.states[i / 8] & (1 << (7 - i % 8)) != 0)
+            .collect(),
+        other => panic!("expected an OnlineResponse, got {other:?}"),
+    }
+}
+
+/// A device that uses WebSocket could register but was never reached: hbbs wrote to it over UDP.
+#[hbb_common::tokio::test(crate = "hbb_common::tokio")]
+async fn a_device_on_websocket_is_reached_from_tcp_and_websocket() {
+    let _lock = ONE_SERVER_AT_A_TIME
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let server = Server::start(&[], &[]);
+    let key = server.public_key();
+    let (mut device, result) = ws_register("203.0.113.7", "111111111", "uuid-a");
+    assert_eq!(result, register_pk_response::Result::OK);
+    assert_eq!(online(&["111111111", "222222222"]), [true, false]);
+
+    // from TCP
+    let mut controller = connect_and_exchange_keys(&key).await.unwrap();
+    controller
+        .send(&punch_hole_msg("111111111", &key))
+        .await
+        .unwrap();
+    let ph = expect_punch_hole(ws_next(&mut device, 5));
+    let mut answer = ws_connect("203.0.113.7");
+    ws_send(&mut answer, &relay_response("111111111", "session-1", &ph));
+    let got = controller
+        .next_timeout(5_000)
+        .await
+        .expect("no answer")
+        .unwrap();
+    match RendezvousMessage::parse_from_bytes(&got).unwrap().union {
+        Some(rendezvous_message::Union::RelayResponse(rr)) => assert_eq!(rr.uuid, "session-1"),
+        other => panic!("expected a RelayResponse, got {other:?}"),
+    }
+
+    // two controllers on WebSocket behind one address, at the same time: each gets its own answer
+    let mut first = ws_connect("198.51.100.9");
+    let mut second = ws_connect("198.51.100.9");
+    ws_send(&mut first, &punch_hole_msg("111111111", &key));
+    let for_first = expect_punch_hole(ws_next(&mut device, 5));
+    ws_send(&mut second, &punch_hole_msg("111111111", &key));
+    let for_second = expect_punch_hole(ws_next(&mut device, 5));
+    for (ph, session) in [(&for_first, "session-2"), (&for_second, "session-3")] {
+        let mut answer = ws_connect("203.0.113.7");
+        ws_send(&mut answer, &relay_response("111111111", session, ph));
+    }
+    for (controller, session) in [(&mut first, "session-2"), (&mut second, "session-3")] {
+        match ws_next(controller, 5) {
+            Some(rendezvous_message::Union::RelayResponse(rr)) => assert_eq!(rr.uuid, session),
+            other => panic!("expected a RelayResponse, got {other:?}"),
+        }
+    }
+
+    // the other message a controller has forwarded to a device
+    let mut msg = RendezvousMessage::new();
+    msg.set_request_relay(RequestRelay {
+        id: "111111111".into(),
+        uuid: "session-4".into(),
+        ..Default::default()
+    });
+    ws_send(&mut ws_connect("198.51.100.9"), &msg);
+    match ws_next(&mut device, 5) {
+        Some(rendezvous_message::Union::RequestRelay(rf)) => assert_eq!(rf.uuid, "session-4"),
+        other => panic!("expected a RequestRelay, got {other:?}"),
+    }
+
+    // a wrong key is refused before the device hears of it
+    let mut stranger = ws_connect("198.51.100.10");
+    ws_send(&mut stranger, &punch_hole_msg("111111111", "wrong"));
+    match ws_next(&mut stranger, 5) {
+        Some(rendezvous_message::Union::PunchHoleResponse(r)) => assert_eq!(
+            r.failure.enum_value().unwrap(),
+            punch_hole_response::Failure::LICENSE_MISMATCH
+        ),
+        other => panic!("expected a PunchHoleResponse, got {other:?}"),
+    }
+    assert!(ws_next(&mut device, 1).is_none());
+
+    drop(device);
+    std::thread::sleep(Duration::from_millis(500));
+    assert_eq!(online(&["111111111"]), [false]);
+}
+
+/// The same with "Disable UDP" in the client: the connection is encrypted.
+#[hbb_common::tokio::test(crate = "hbb_common::tokio")]
+async fn a_device_on_tcp_is_reached() {
+    let _lock = ONE_SERVER_AT_A_TIME
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let server = Server::start(&[], &[]);
+    let key = server.public_key();
+    let mut device = connect_and_exchange_keys(&key).await.unwrap();
+    device
+        .send(&register_pk_msg("111111111", "uuid-a", "pk-a"))
+        .await
+        .unwrap();
+    device.next_timeout(5_000).await.expect("no answer").unwrap();
+    let mut controller = ws_connect("198.51.100.9");
+    ws_send(&mut controller, &punch_hole_msg("111111111", &key));
+    let got = device
+        .next_timeout(5_000)
+        .await
+        .expect("no PunchHole")
+        .unwrap();
+    expect_punch_hole(RendezvousMessage::parse_from_bytes(&got).unwrap().union);
+    // the heartbeat is an empty frame outside the encryption
+    let got = device
+        .next_timeout(20_000)
+        .await
+        .expect("no heartbeat")
+        .unwrap();
+    assert!(got.is_empty());
+}
+
+#[test]
+fn a_device_moves_between_connections_and_udp() {
+    use register_pk_response::Result::{OK, UUID_MISMATCH};
+    let _lock = ONE_SERVER_AT_A_TIME
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let server = Server::start(&[], &[]);
+    let key = server.public_key();
+    let id = "111111111";
+    let (mut old, result) = ws_register("127.0.0.1", id, "uuid-a");
+    assert_eq!(result, OK);
+
+    // only who has the uuid takes the place of a connection
+    assert_eq!(ws_register("127.0.0.1", id, "uuid-b").1, UUID_MISMATCH);
+    let mut controller = ws_connect("198.51.100.9");
+    ws_send(&mut controller, &punch_hole_msg(id, &key));
+    expect_punch_hole(ws_next(&mut old, 5));
+
+    // the device connects again: the old connection is closed, and its end does not take the new one down
+    let (mut new, result) = ws_register("127.0.0.1", id, "uuid-a");
+    assert_eq!(result, OK);
+    assert!(is_closed(&mut old, 5));
+    assert_eq!(online(&[id]), [true]);
+    let mut controller = ws_connect("198.51.100.9");
+    ws_send(&mut controller, &punch_hole_msg(id, &key));
+    expect_punch_hole(ws_next(&mut new, 5));
+
+    // to UDP: a RegisterPeer is asked for the key and changes nothing by itself
+    let udp = std::net::UdpSocket::bind(("127.0.0.1", 0)).unwrap();
+    match udp_ask(&udp, &register_peer_msg(id)) {
+        rendezvous_message::Union::RegisterPeerResponse(r) => assert!(r.request_pk),
+        other => panic!("expected a RegisterPeerResponse, got {other:?}"),
+    }
+    let mut controller = ws_connect("198.51.100.9");
+    ws_send(&mut controller, &punch_hole_msg(id, &key));
+    expect_punch_hole(ws_next(&mut new, 5));
+
+    std::thread::sleep(Duration::from_secs(7)); // the limit of registrations of a device
+    let answer = udp_ask(&udp, &register_pk_msg(id, "uuid-a", "pk-uuid-a"));
+    assert!(matches!(
+        answer,
+        rendezvous_message::Union::RegisterPkResponse(ref r) if r.result.enum_value() == Ok(OK)
+    ));
+    assert!(is_closed(&mut new, 5));
+    match udp_ask(&udp, &register_peer_msg(id)) {
+        rendezvous_message::Union::RegisterPeerResponse(r) => assert!(!r.request_pk),
+        other => panic!("expected a RegisterPeerResponse, got {other:?}"),
+    }
+    let mut controller = ws_connect("198.51.100.9");
+    ws_send(&mut controller, &punch_hole_msg(id, &key));
+    expect_punch_hole(Some(udp_next(&udp)));
+
+    // and back
+    let (mut ws, result) = ws_register("127.0.0.1", id, "uuid-a");
+    assert_eq!(result, OK);
+    let mut controller = ws_connect("198.51.100.9");
+    ws_send(&mut controller, &punch_hole_msg(id, &key));
+    expect_punch_hole(ws_next(&mut ws, 5));
+}
+
+/// Takes 50 s: the server closes a connection after 30 s without a message.
+#[test]
+fn a_device_on_websocket_stays_online_as_long_as_it_answers_the_heartbeats() {
+    let _lock = ONE_SERVER_AT_A_TIME
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let server = Server::start(&[], &[]);
+    let key = server.public_key();
+    let (mut answering, _) = ws_register("203.0.113.7", "111111111", "uuid-a");
+    let (_silent, _) = ws_register("203.0.113.7", "222222222", "uuid-b");
+    assert_eq!(online(&["111111111", "222222222"]), [true, true]);
+    assert!(ws_next(&mut answering, 50).is_none());
+    assert_eq!(online(&["111111111", "222222222"]), [true, false]);
+    let mut controller = ws_connect("198.51.100.9");
+    ws_send(&mut controller, &punch_hole_msg("111111111", &key));
+    expect_punch_hole(ws_next(&mut answering, 5));
+}
