@@ -1428,14 +1428,20 @@ impl Database {
         let res = sqlx::query!(
             r#"
             SELECT
-                guid,
-                id,
-                uuid,
-                status,
-                info as "info!: String",
-                last_online  as "last_online!: String"
+                p.guid,
+                p.id,
+                p.uuid,
+                p.status,
+                p.info as "info!: String",
+                p.last_online as "last_online!: String",
+                p."user" as "user_guid: Vec<u8>",
+                p.note as "note: String",
+                u.name as "user_name: String",
+                g.name as "device_group_name: String"
             FROM
-                peer
+                peer p
+            LEFT JOIN "user" u ON p."user" = u.guid
+            LEFT JOIN grp g ON u.grp = g.guid
         "#
         )
         .fetch_all(&mut *conn)
@@ -1451,6 +1457,7 @@ impl Database {
                 return None;
             }
             let peer_info = peer_info.unwrap();
+            let user = row.user_guid.and_then(guid_into_uuid).unwrap_or_default();
             peers.push(Peer {
                 id: row.id,
                 guid: uuid,
@@ -1458,6 +1465,10 @@ impl Database {
                 last_online: row.last_online.into(),
                 status: row.status as i32,
                 strategy_name: "-".to_string(),
+                user,
+                user_name: row.user_name.unwrap_or_default(),
+                device_group_name: row.device_group_name.unwrap_or_default(),
+                note: row.note.unwrap_or_default(),
             });
         }
         Some(peers)
@@ -2135,8 +2146,20 @@ impl Database {
         use sqlx::Row;
         let marks = vec!["?"; groups.len()].join(",");
         let sql = format!(
-            r#"SELECT guid, id, status, info, last_online FROM peer
-               WHERE "user" = ? OR "user" IN (SELECT guid FROM "user" WHERE grp IN ({}))"#,
+            r#"SELECT
+                   p.guid,
+                   p.id,
+                   p.status,
+                   p.info,
+                   p.last_online,
+                   p."user" AS user_guid,
+                   p.note,
+                   u.name AS user_name,
+                   g.name AS device_group_name
+               FROM peer p
+               LEFT JOIN "user" u ON p."user" = u.guid
+               LEFT JOIN grp g ON u.grp = g.guid
+               WHERE p."user" = ? OR p."user" IN (SELECT guid FROM "user" WHERE grp IN ({}))"#,
             if groups.is_empty() {
                 "NULL"
             } else {
@@ -2160,6 +2183,13 @@ impl Database {
                 }
             };
             let last_online: String = row.get("last_online");
+            let user = row
+                .get::<Option<Vec<u8>>, _>("user_guid")
+                .and_then(guid_into_uuid)
+                .unwrap_or_default();
+            let user_name: Option<String> = row.get("user_name");
+            let device_group_name: Option<String> = row.get("device_group_name");
+            let note: Option<String> = row.get("note");
             peers.push(Peer {
                 id: row.get("id"),
                 guid: guid_into_uuid(row.get::<Vec<u8>, _>("guid")).unwrap_or_default(),
@@ -2167,6 +2197,10 @@ impl Database {
                 last_online: last_online.into(),
                 status: row.get::<i64, _>("status") as i32,
                 strategy_name: "-".to_string(),
+                user,
+                user_name: user_name.unwrap_or_default(),
+                device_group_name: device_group_name.unwrap_or_default(),
+                note: note.unwrap_or_default(),
             });
         }
         Some(peers)

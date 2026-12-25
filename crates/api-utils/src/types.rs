@@ -714,6 +714,14 @@ pub struct Peer {
     pub strategy_name: String,
     pub last_online: String,
     pub info: PeerInfo,
+    #[serde(default)]
+    pub user: String,
+    #[serde(default)]
+    pub user_name: String,
+    #[serde(default)]
+    pub device_group_name: String,
+    #[serde(default)]
+    pub note: String,
 }
 
 #[derive(Serialize, Deserialize, Clone, JsonSchema)]
