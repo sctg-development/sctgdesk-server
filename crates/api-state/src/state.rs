@@ -940,3 +940,128 @@ mod oauth2_account_tests {
         assert!(lookup("admin", &[]).await.is_none());
     }
 }
+
+#[cfg(test)]
+mod peer_visibility_tests {
+    use super::*;
+    use crate::bearer::AuthenticatedUserInfo;
+    use crate::password::UserPasswordInfo;
+
+    fn temp_db(name: &str) -> std::path::PathBuf {
+        let p = std::env::temp_dir().join(format!(
+            "peers-{}-{}-{}.sqlite3",
+            name,
+            std::process::id(),
+            uuid::Uuid::new_v4()
+        ));
+        for ext in ["", "-wal", "-shm"] {
+            let _ = std::fs::remove_file(format!("{}{}", p.display(), ext));
+        }
+        p
+    }
+
+    async fn insert_peer(state: &ApiState, id: &str, note: Option<&str>) {
+        let mut conn = state.db.pool.acquire().await.unwrap();
+        let guid = uuid::Uuid::new_v4().as_bytes().to_vec();
+        let uuid = uuid::Uuid::new_v4().as_bytes().to_vec();
+        sqlx::query(
+            r#"INSERT INTO peer (guid, id, uuid, pk, status, note, info)
+               VALUES (?, ?, ?, X'00', 1, ?, '{}')"#,
+        )
+        .bind(guid)
+        .bind(id)
+        .bind(uuid)
+        .bind(note)
+        .execute(&mut *conn)
+        .await
+        .unwrap();
+    }
+
+    /// `get_visible_peers` must populate `user`, `user_name`, `device_group_name`, and `note`
+    /// for both non-admin (`get_peers_of_groups`) and admin (`get_all_peers`), and leave them
+    /// empty when a peer has no owner or note (issue #124).
+    #[tokio::test]
+    async fn visible_peers_include_owner_user_and_group_names() {
+        let path = temp_db("fields");
+        let state = ApiState::new_with_db(&path).await;
+        state
+            .add_user(AddUserRequest {
+                name: "alice".into(),
+                password: "pw-alice".into(),
+                confirm_password: "pw-alice".into(),
+                email: "alice@example.org".into(),
+                is_admin: false,
+                group_name: "Default".into(),
+            })
+            .await;
+
+        insert_peer(&state, "100000001", Some("Alice laptop")).await;
+        insert_peer(&state, "100000002", None).await;
+        state.record_device_login("alice", "100000001").await;
+
+        let (_, alice_token) = state
+            .user_login(
+                &"alice".to_string(),
+                UserPasswordInfo::from_password("pw-alice"),
+                false,
+            )
+            .await
+            .expect("alice login");
+        let alice_session = state.find_session(&alice_token).await.unwrap();
+        let alice_info = AuthenticatedUserInfo {
+            session_id: alice_session.session_id,
+            user_id: alice_session.user_id.clone(),
+            access_token: alice_token,
+        };
+
+        // Non-admin path (get_peers_of_groups)
+        let alice_peers = state
+            .get_visible_peers(&alice_info)
+            .await
+            .expect("alice peers");
+        assert_eq!(alice_peers.len(), 1);
+        let owned = &alice_peers[0];
+        assert_eq!(owned.id, "100000001");
+        assert_eq!(
+            owned.user,
+            utils::guid_into_uuid(alice_session.user_id).unwrap()
+        );
+        assert_eq!(owned.user_name, "alice");
+        assert_eq!(owned.device_group_name, "Default");
+        assert_eq!(owned.note, "Alice laptop");
+
+        // Admin path (get_all_peers)
+        let (_, admin_token) = state
+            .user_login(
+                &"admin".to_string(),
+                UserPasswordInfo::from_password("Hello,world!"),
+                false,
+            )
+            .await
+            .expect("admin login");
+        let admin_session = state.find_session(&admin_token).await.unwrap();
+        let admin_info = AuthenticatedUserInfo {
+            session_id: admin_session.session_id,
+            user_id: admin_session.user_id,
+            access_token: admin_token,
+        };
+
+        let all_peers = state
+            .get_visible_peers(&admin_info)
+            .await
+            .expect("admin peers");
+        assert_eq!(all_peers.len(), 2);
+
+        let admin_owned = all_peers.iter().find(|p| p.id == "100000001").unwrap();
+        assert_eq!(admin_owned.user_name, "alice");
+        assert_eq!(admin_owned.device_group_name, "Default");
+        assert_eq!(admin_owned.note, "Alice laptop");
+        assert!(!admin_owned.user.is_empty());
+
+        let unassigned = all_peers.iter().find(|p| p.id == "100000002").unwrap();
+        assert_eq!(unassigned.user, "");
+        assert_eq!(unassigned.user_name, "");
+        assert_eq!(unassigned.device_group_name, "");
+        assert_eq!(unassigned.note, "");
+    }
+}

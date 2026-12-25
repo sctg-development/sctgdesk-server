@@ -3830,3 +3830,89 @@ op = "github"
         }
     }
 }
+
+/// End-to-end tests of `GET /api/peers` (issue #124): RustDesk desktop clients filter the Groups
+/// tab by `user_name` and `device_group_name`, so the endpoint must return those fields.
+#[cfg(test)]
+mod peers_api_tests {
+    use super::*;
+    use rocket::http::Header;
+    use rocket::local::asynchronous::Client;
+
+    #[rocket::async_test]
+    async fn peers_endpoint_returns_user_and_device_group_name() {
+        let dir = std::env::temp_dir().join(format!(
+            "peers-api-{}-{}",
+            std::process::id(),
+            Uuid::new_v4()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let db_path = dir.join("db.sqlite3");
+
+        let state = state::ApiState::new_with_db(&db_path).await;
+        state
+            .add_user(AddUserRequest {
+                name: "bob".into(),
+                password: "pw-bob".into(),
+                confirm_password: "pw-bob".into(),
+                email: "bob@example.org".into(),
+                is_admin: false,
+                group_name: "Default".into(),
+            })
+            .await;
+
+        let (_, token) = state
+            .user_login(
+                &"bob".to_string(),
+                UserPasswordInfo::from_password("pw-bob"),
+                false,
+            )
+            .await
+            .expect("bob login");
+
+        // Insert a peer via SQLite and assign ownership via login, mirroring real client flow.
+        {
+            let pool = sqlx::SqlitePool::connect(&format!("sqlite://{}", db_path.display()))
+                .await
+                .unwrap();
+            sqlx::query(
+                r#"INSERT INTO peer (guid, id, uuid, pk, status, note, info)
+                   VALUES (?, '200000001', ?, X'00', 1, 'Bob desktop', '{"hostname":"bob-pc"}')"#,
+            )
+            .bind(Uuid::new_v4().as_bytes().to_vec())
+            .bind(Uuid::new_v4().as_bytes().to_vec())
+            .execute(&pool)
+            .await
+            .unwrap();
+        }
+        state.record_device_login("bob", "200000001").await;
+
+        let rocket = rocket::build()
+            .manage(state)
+            .mount("/", openapi_get_routes![peers]);
+        let client = Client::tracked(rocket).await.unwrap();
+
+        let response = client
+            .get("/api/peers?current=1&pageSize=100&accessible&status=1")
+            .header(ContentType::JSON)
+            .header(Header::new(
+                "Authorization",
+                format!("Bearer {}", token.to_base64()),
+            ))
+            .dispatch()
+            .await;
+
+        assert_eq!(response.status(), Status::Ok);
+        let body: serde_json::Value =
+            serde_json::from_str(&response.into_string().await.unwrap()).unwrap();
+        let data = body["data"].as_array().expect("data array");
+        assert_eq!(data.len(), 1);
+        assert_eq!(data[0]["id"], "200000001");
+        assert_eq!(data[0]["user_name"], "bob");
+        assert_eq!(data[0]["device_group_name"], "Default");
+        assert_eq!(data[0]["note"], "Bob desktop");
+        assert!(!data[0]["user"].as_str().unwrap_or_default().is_empty());
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
