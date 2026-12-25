@@ -297,10 +297,11 @@ def web_rules_for(cfg):
              "String mainGetLoginDeviceInfo({dynamic hint}) {\n    return js.context.callMethod('getByName', ['login_device_info']) as String;"),
         # Connect at once when the console opened the page with ?id=: the JavaScript above leaves the id in
         # "last_remote_id" and a one-shot flag; the native clients never set it, so this is a no-op for them
-        Rule(['flutter/lib/desktop/pages/connection_page.dart'],
+        # The home of the web client is the mobile page (WebHomePage), on a computer too
+        Rule(['flutter/lib/mobile/pages/connection_page.dart'],
              "          setState(() {\n            _idController.id = lastRemoteId;\n          });\n        }\n      }();",
              "          setState(() {\n            _idController.id = lastRemoteId;\n          });\n        }\n"
-             "        if (await bind.mainGetOption(key: 'launch-connect') == 'Y') {\n"
+             "        if (isWeb && await bind.mainGetOption(key: 'launch-connect') == 'Y') {\n"
              "          await bind.mainSetOption(key: 'launch-connect', value: '');\n"
              "          WidgetsBinding.instance.addPostFrameCallback((_) {\n"
              "            if (mounted) onConnect();\n"
