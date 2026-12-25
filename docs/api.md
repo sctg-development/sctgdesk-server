@@ -45,6 +45,11 @@ lists are the two ends of the same links: a group always reaches itself. Users t
 | `GET /api/device-group/accessible` | those groups |
 | `GET /api/peers` | the devices of those users: a device belongs to the user who last logged in on it |
 
+Each device of `GET /api/peers` carries what the clients use to fill their "accessible devices" tab: the owner
+(`user`, `user_name`), the group of the owner (`device_group_name`), a `note`, and in `info` the machine name, both as
+`hostname` and as `device_name` (the name the RustDesk client reads). Owner, group and note are empty strings when
+unset; `device_name` is null for a device that never reported its hostname.
+
 `/api/peers/count/*` and `/api/peers/cpus` are for administrators, and a user cannot change their own rights or status
 (`PUT /api/user` ignores `is_admin` and `status` unless the caller is an administrator). Administrators see everything.
 A device on which nobody logged in belongs to nobody: only administrators see it.

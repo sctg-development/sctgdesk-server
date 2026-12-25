@@ -997,6 +997,11 @@ mod peer_visibility_tests {
 
         insert_peer(&state, "100000001", Some("Alice laptop")).await;
         insert_peer(&state, "100000002", None).await;
+        // Only the first device has reported a hostname; the other one covers the missing case.
+        sqlx::query(r#"UPDATE peer SET info = '{"hostname":"alice-pc"}' WHERE id = '100000001'"#)
+            .execute(&mut *state.db.pool.acquire().await.unwrap())
+            .await
+            .unwrap();
         state.record_device_login("alice", "100000001").await;
 
         let (_, alice_token) = state
@@ -1029,6 +1034,8 @@ mod peer_visibility_tests {
         assert_eq!(owned.user_name, "alice");
         assert_eq!(owned.device_group_name, "Default");
         assert_eq!(owned.note, "Alice laptop");
+        assert_eq!(owned.info.device_name.as_deref(), Some("alice-pc"));
+        assert_eq!(owned.info.hostname.as_deref(), Some("alice-pc"));
 
         // Admin path (get_all_peers)
         let (_, admin_token) = state
@@ -1056,6 +1063,7 @@ mod peer_visibility_tests {
         assert_eq!(admin_owned.user_name, "alice");
         assert_eq!(admin_owned.device_group_name, "Default");
         assert_eq!(admin_owned.note, "Alice laptop");
+        assert_eq!(admin_owned.info.device_name.as_deref(), Some("alice-pc"));
         assert!(!admin_owned.user.is_empty());
 
         let unassigned = all_peers.iter().find(|p| p.id == "100000002").unwrap();
@@ -1063,5 +1071,6 @@ mod peer_visibility_tests {
         assert_eq!(unassigned.user_name, "");
         assert_eq!(unassigned.device_group_name, "");
         assert_eq!(unassigned.note, "");
+        assert_eq!(unassigned.info.device_name, None);
     }
 }

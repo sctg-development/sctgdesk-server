@@ -1461,7 +1461,7 @@ impl Database {
             peers.push(Peer {
                 id: row.id,
                 guid: uuid,
-                info: peer_info,
+                info: peer_info.with_device_name(),
                 last_online: row.last_online.into(),
                 status: row.status as i32,
                 strategy_name: "-".to_string(),
@@ -2193,7 +2193,7 @@ impl Database {
             peers.push(Peer {
                 id: row.get("id"),
                 guid: guid_into_uuid(row.get::<Vec<u8>, _>("guid")).unwrap_or_default(),
-                info: peer_info,
+                info: peer_info.with_device_name(),
                 last_online: last_online.into(),
                 status: row.get::<i64, _>("status") as i32,
                 strategy_name: "-".to_string(),
