@@ -1388,3 +1388,289 @@ async fn a_group_is_deleted_only_when_it_has_no_user() {
         404
     );
 }
+
+// ---- "Change ID" of the client ----
+
+/// Registers a device over UDP, or sends any other `RegisterPk` that way.
+fn register_pk_over_udp(rk: RegisterPk) -> register_pk_response::Result {
+    let mut msg = RendezvousMessage::new();
+    msg.set_register_pk(rk);
+    let socket = std::net::UdpSocket::bind(("127.0.0.1", 0)).unwrap();
+    socket
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .unwrap();
+    socket
+        .send_to(
+            &msg.write_to_bytes().unwrap(),
+            ("127.0.0.1", RENDEZVOUS_PORT),
+        )
+        .unwrap();
+    let mut buf = [0u8; 1500];
+    let n = socket.recv(&mut buf).expect("no answer over UDP");
+    register_pk_result(&buf[..n]).expect("not a RegisterPkResponse")
+}
+
+/// Sends a `RegisterPk` over TCP as `check_id` of the client does: the key exchange offered by the server is skipped.
+async fn register_pk_over_tcp(rk: RegisterPk) -> register_pk_response::Result {
+    let mut conn =
+        socket_client::connect_tcp(format!("127.0.0.1:{RENDEZVOUS_PORT}"), CONNECT_TIMEOUT)
+            .await
+            .unwrap();
+    let mut msg = RendezvousMessage::new();
+    msg.set_register_pk(rk);
+    conn.send(&msg).await.unwrap();
+    for _ in 0..2 {
+        let answer = conn.next_timeout(5_000).await.expect("no answer").unwrap();
+        if let Some(result) = register_pk_result(&answer) {
+            return result;
+        }
+    }
+    panic!("no RegisterPkResponse");
+}
+
+/// Sends a `RegisterPk` to the WebSocket port, as a reverse proxy that forwards a client at `real_ip` does.
+fn register_pk_over_ws(rk: RegisterPk, real_ip: &str) -> register_pk_response::Result {
+    use tungstenite::{client::IntoClientRequest, Message as WsMessage};
+    let mut request = "ws://127.0.0.1:21118".into_client_request().unwrap();
+    request
+        .headers_mut()
+        .insert("X-Real-IP", real_ip.parse().unwrap());
+    let stream = TcpStream::connect(("127.0.0.1", 21118)).unwrap();
+    stream
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .unwrap();
+    let (mut ws, _) = tungstenite::client(request, stream).unwrap();
+    let mut msg = RendezvousMessage::new();
+    msg.set_register_pk(rk);
+    ws.send(WsMessage::Binary(msg.write_to_bytes().unwrap()))
+        .unwrap();
+    let answer = ws.read().expect("no answer").into_data();
+    register_pk_result(&answer).expect("not a RegisterPkResponse")
+}
+
+fn register_pk_result(bytes: &[u8]) -> Option<register_pk_response::Result> {
+    match RendezvousMessage::parse_from_bytes(bytes).unwrap().union {
+        Some(rendezvous_message::Union::RegisterPkResponse(r)) => {
+            Some(r.result.enum_value().unwrap())
+        }
+        Some(rendezvous_message::Union::KeyExchange(_)) => None,
+        other => panic!("unexpected answer {other:?}"),
+    }
+}
+
+fn registration(id: &str, uuid: &str, pk: &str) -> RegisterPk {
+    RegisterPk {
+        id: id.into(),
+        uuid: uuid.to_owned().into(),
+        pk: pk.to_owned().into(),
+        ..Default::default()
+    }
+}
+
+/// What the client sends: no pk.
+fn id_change(old_id: &str, id: &str, uuid: &str) -> RegisterPk {
+    RegisterPk {
+        old_id: old_id.into(),
+        ..registration(id, uuid, "")
+    }
+}
+
+type PeerRow = (Vec<u8>, Vec<u8>, Vec<u8>, Option<Vec<u8>>);
+
+async fn peer_row(pool: &sqlx::SqlitePool, id: &str) -> Option<PeerRow> {
+    sqlx::query_as(r#"SELECT guid, uuid, pk, "user" FROM peer WHERE id = ?"#)
+        .bind(id)
+        .fetch_optional(pool)
+        .await
+        .unwrap()
+}
+
+async fn hbbs_database(server: &Server) -> sqlx::SqlitePool {
+    sqlx::sqlite::SqlitePoolOptions::new()
+        .max_connections(1)
+        .connect(&format!("sqlite://{}/db_v2.sqlite3", server.dir.display()))
+        .await
+        .expect("the database of hbbs")
+}
+
+/// Before the fix the server refused the request for its missing pk, and the client showed "Invalid format".
+#[hbb_common::tokio::test(crate = "hbb_common::tokio")]
+async fn a_device_changes_its_id_and_keeps_its_record() {
+    use register_pk_response::Result::*;
+    let _lock = ONE_SERVER_AT_A_TIME
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let mut server = Server::start(&[], &[]);
+    let pool = hbbs_database(&server).await;
+    assert_eq!(
+        register_pk_over_udp(registration("111111111", "uuid-a", "pk-a")),
+        OK
+    );
+    sqlx::query(r#"UPDATE peer SET "user" = (SELECT guid FROM "user" WHERE name = 'admin') WHERE id = '111111111'"#)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let before = peer_row(&pool, "111111111").await.expect("registered");
+    assert!(before.3.is_some(), "the device has an owner");
+
+    assert_eq!(
+        register_pk_over_tcp(id_change("111111111", "office-pc", "uuid-a")).await,
+        OK
+    );
+    assert_eq!(peer_row(&pool, "office-pc").await, Some(before.clone()));
+    assert_eq!(peer_row(&pool, "111111111").await, None);
+    // in memory too: the old id is unknown, the new one belongs to the device
+    assert_eq!(
+        register_pk_over_tcp(id_change("111111111", "other-pc", "uuid-a")).await,
+        UUID_MISMATCH
+    );
+    assert_eq!(
+        register_pk_over_udp(registration("office-pc", "uuid-b", "pk-b")),
+        UUID_MISMATCH
+    );
+    assert_eq!(
+        register_pk_over_udp(registration("office-pc", "uuid-a", "pk-a")),
+        OK
+    );
+
+    // the peers are read from the database again
+    server.restart(&[]);
+    assert_eq!(
+        register_pk_over_tcp(id_change("office-pc", "home-pc", "uuid-a")).await,
+        OK
+    );
+    assert_eq!(peer_row(&pool, "home-pc").await, Some(before));
+    assert_eq!(peer_row(&pool, "office-pc").await, None);
+}
+
+#[hbb_common::tokio::test(crate = "hbb_common::tokio")]
+async fn an_id_change_is_refused_without_changing_anything() {
+    use register_pk_response::Result::*;
+    let _lock = ONE_SERVER_AT_A_TIME
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let server = Server::start(&[], &[]);
+    let pool = hbbs_database(&server).await;
+    for (id, uuid, pk) in [
+        ("111111111", "uuid-a", "pk-a"),
+        ("222222222", "uuid-b", "pk-b"),
+        ("333333333", "uuid-c", "pk-c"),
+    ] {
+        assert_eq!(register_pk_over_udp(registration(id, uuid, pk)), OK);
+    }
+    for (old_id, id, uuid, expected) in [
+        ("111111111", "office-pc", "uuid-b", UUID_MISMATCH),
+        ("999999999", "office-pc", "uuid-a", UUID_MISMATCH),
+        ("111111111", "222222222", "uuid-a", INVALID_ID_FORMAT),
+        ("111111111", "short", "uuid-a", INVALID_ID_FORMAT),
+        ("111111111", "office pc", "uuid-a", INVALID_ID_FORMAT),
+        (
+            "111111111",
+            "seventeen-letters",
+            "uuid-a",
+            INVALID_ID_FORMAT,
+        ),
+        ("111111111", "office-pc", "", INVALID_ID_FORMAT),
+        ("222222222", "office-pc", "uuid-b", OK),
+        ("111111111", "office-pc", "uuid-a", ID_EXISTS),
+    ] {
+        assert_eq!(
+            register_pk_over_tcp(id_change(old_id, id, uuid)).await,
+            expected,
+            "{old_id} -> {id} with {uuid:?}"
+        );
+    }
+    assert!(peer_row(&pool, "111111111").await.is_some());
+
+    // the registration was the first request of this device within 6 s, two more are allowed
+    for (id, expected) in [
+        ("laptop-1", OK),
+        ("laptop-2", OK),
+        ("laptop-3", TOO_FREQUENT),
+    ] {
+        let old_id = match id {
+            "laptop-1" => "333333333",
+            "laptop-2" => "laptop-1",
+            _ => "laptop-2",
+        };
+        assert_eq!(
+            register_pk_over_tcp(id_change(old_id, id, "uuid-c")).await,
+            expected,
+            "{old_id} -> {id}"
+        );
+    }
+    assert!(peer_row(&pool, "laptop-2").await.is_some());
+
+    // as before: a registration needs a pk, and old_id means nothing over UDP
+    assert_eq!(
+        register_pk_over_tcp(registration("office-tv", "uuid-d", "")).await,
+        INVALID_ID_FORMAT
+    );
+    assert_eq!(
+        register_pk_over_tcp(registration("office-tv", "uuid-d", "pk-d")).await,
+        OK
+    );
+    assert_eq!(
+        register_pk_over_udp(id_change("office-tv", "living-room", "uuid-d")),
+        INVALID_ID_FORMAT
+    );
+    assert!(peer_row(&pool, "office-tv").await.is_some());
+}
+
+/// There is no pk in the request, so the uuid is only accepted from the address the device registered from.
+#[hbb_common::tokio::test(crate = "hbb_common::tokio")]
+async fn an_id_change_is_refused_from_another_address() {
+    use register_pk_response::Result::*;
+    let _lock = ONE_SERVER_AT_A_TIME
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let mut server = Server::start(&[], &[]);
+    let pool = hbbs_database(&server).await;
+    assert_eq!(
+        register_pk_over_udp(registration("111111111", "uuid-a", "pk-a")),
+        OK
+    );
+    let before = peer_row(&pool, "111111111").await.expect("registered");
+    for other_ip in ["203.0.113.7", "2001:db8::7"] {
+        assert_eq!(
+            register_pk_over_ws(id_change("111111111", "office-pc", "uuid-a"), other_ip),
+            UUID_MISMATCH,
+            "from {other_ip}"
+        );
+    }
+    assert_eq!(peer_row(&pool, "111111111").await, Some(before.clone()));
+    assert_eq!(peer_row(&pool, "office-pc").await, None);
+
+    // the same address in both notations: the UDP listener stored ::ffff:127.0.0.1
+    let stored: String =
+        sqlx::query_scalar("SELECT json_extract(info, '$.ip') FROM peer WHERE id = '111111111'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(stored, "::ffff:127.0.0.1");
+    assert_eq!(
+        register_pk_over_ws(id_change("111111111", "office-pc", "uuid-a"), "127.0.0.1"),
+        OK
+    );
+    assert_eq!(peer_row(&pool, "office-pc").await, Some(before.clone()));
+
+    // a device without a stored address has to register first
+    sqlx::query("UPDATE peer SET info = '{}' WHERE id = 'office-pc'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    server.restart(&[]);
+    assert_eq!(
+        register_pk_over_tcp(id_change("office-pc", "home-pc", "uuid-a")).await,
+        UUID_MISMATCH
+    );
+    assert_eq!(
+        register_pk_over_udp(registration("office-pc", "uuid-a", "pk-a")),
+        OK
+    );
+    assert_eq!(
+        register_pk_over_tcp(id_change("office-pc", "home-pc", "uuid-a")).await,
+        OK
+    );
+    assert_eq!(peer_row(&pool, "home-pc").await, Some(before));
+}

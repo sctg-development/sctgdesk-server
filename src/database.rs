@@ -143,6 +143,19 @@ impl Database {
         .await?;
         Ok(())
     }
+
+    /// Returns false if no peer has this guid and this id. Fails if `new_id` is taken.
+    pub async fn change_id(&self, guid: &[u8], old_id: &str, new_id: &str) -> ResultType<bool> {
+        let res = sqlx::query!(
+            "update peer set id=? where guid=? and id=?",
+            new_id,
+            guid,
+            old_id
+        )
+        .execute(self.pool.get().await?.deref_mut())
+        .await?;
+        Ok(res.rows_affected() > 0)
+    }
 }
 
 #[cfg(test)]

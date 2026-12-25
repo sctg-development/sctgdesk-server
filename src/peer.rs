@@ -132,6 +132,36 @@ impl PeerMap {
         register_pk_response::Result::OK
     }
 
+    /// Renames a peer. It keeps its row (guid, uuid, pk, user) and its in-memory state.
+    pub(crate) async fn change_id(
+        &self,
+        old_id: &str,
+        new_id: &str,
+        peer: LockPeer,
+    ) -> register_pk_response::Result {
+        let guid = peer.read().await.guid.clone();
+        match self.db.change_id(&guid, old_id, new_id).await {
+            Ok(true) => {}
+            Ok(false) => {
+                log::error!("change_id: {} is not in the database", old_id);
+                return register_pk_response::Result::SERVER_ERROR;
+            }
+            Err(err) => {
+                // the unique index on peer.id refuses an id registered since the caller checked
+                if let Ok(Some(_)) = self.db.get_peer(new_id).await {
+                    return register_pk_response::Result::ID_EXISTS;
+                }
+                log::error!("db.change_id failed: {}", err);
+                return register_pk_response::Result::SERVER_ERROR;
+            }
+        }
+        let mut map = self.map.write().await;
+        map.remove(old_id);
+        map.insert(new_id.to_owned(), peer);
+        log::info!("id changed from {} to {}", old_id, new_id);
+        register_pk_response::Result::OK
+    }
+
     #[inline]
     pub(crate) async fn get(&self, id: &str) -> Option<LockPeer> {
         let p = self.map.read().await.get(id).cloned();

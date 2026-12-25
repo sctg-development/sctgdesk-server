@@ -13,7 +13,9 @@ use hbb_common::{
     log,
     protobuf::{Message as _, MessageField},
     rendezvous_proto::{
-        register_pk_response::Result::{INVALID_ID_FORMAT, TOO_FREQUENT, UUID_MISMATCH},
+        register_pk_response::Result::{
+            ID_EXISTS, INVALID_ID_FORMAT, TOO_FREQUENT, UUID_MISMATCH,
+        },
         *,
     },
     sodiumoxide::crypto::{
@@ -504,7 +506,11 @@ impl RendezvousServer {
                     Self::send_to_sink(sink, msg_out).await;
                 }
                 Some(rendezvous_message::Union::RegisterPk(rk)) => {
-                    let response = self.handle_register_pk(rk, addr).await;
+                    let response = if rk.old_id.is_empty() {
+                        self.handle_register_pk(rk, addr).await
+                    } else {
+                        self.handle_change_id(rk, addr).await
+                    };
                     match response {
                         Err(err) => {
                             let mut msg_out = RendezvousMessage::new();
@@ -696,6 +702,60 @@ impl RendezvousServer {
         //     ..Default::default()
         // });
         // Ok(msg_out)
+    }
+
+    /// "Change ID" of the client (`check_id`): a `RegisterPk` over TCP with `old_id` and without `pk`.
+    /// There is no pk to compare, so the caller must have the uuid and the last registered IP of `old_id`.
+    async fn handle_change_id(
+        &mut self,
+        rk: RegisterPk,
+        addr: SocketAddr,
+    ) -> Result<register_pk_response::Result, register_pk_response::Result> {
+        if rk.uuid.is_empty() || !hbb_common::is_valid_custom_id(&rk.id) {
+            return Err(INVALID_ID_FORMAT);
+        }
+        let ip = addr.ip().to_string();
+        if !self.check_ip_blocker(&ip, &rk.old_id).await {
+            return Err(TOO_FREQUENT);
+        }
+        let Some(peer) = self.pm.get(&rk.old_id).await else {
+            log::warn!("Change id: {} from {} is unknown", rk.old_id, ip);
+            return Err(UUID_MISMATCH);
+        };
+        {
+            let mut peer = peer.write().await;
+            if peer.uuid != rk.uuid {
+                log::warn!("Change id: uuid mismatch for {} from {}", rk.old_id, ip);
+                return Err(UUID_MISMATCH);
+            }
+            // The same IPv4 address is stored as a.b.c.d or ::ffff:a.b.c.d, depending on the listener.
+            // No stored IP is a mismatch: the client registers again and sets it.
+            let last_ip = peer.info.ip.parse::<IpAddr>().map(|ip| ip.to_canonical());
+            if last_ip != Ok(addr.ip().to_canonical()) {
+                log::warn!(
+                    "Change id: ip mismatch for {}: {} vs {:?}",
+                    rk.old_id,
+                    ip,
+                    peer.info.ip
+                );
+                return Err(UUID_MISMATCH);
+            }
+            // same limit as handle_register_pk
+            if peer.reg_pk.1.elapsed().as_secs() > 6 {
+                peer.reg_pk.0 = 0;
+            } else if peer.reg_pk.0 > 2 {
+                return Err(TOO_FREQUENT);
+            }
+            peer.reg_pk.0 += 1;
+            peer.reg_pk.1 = Instant::now();
+        }
+        if self.pm.get(&rk.id).await.is_some() {
+            return Err(ID_EXISTS);
+        }
+        match self.pm.change_id(&rk.old_id, &rk.id, peer).await {
+            register_pk_response::Result::OK => Ok(register_pk_response::Result::OK),
+            err => Err(err),
+        }
     }
 
     #[inline]
