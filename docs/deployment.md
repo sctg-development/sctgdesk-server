@@ -184,6 +184,10 @@ client sends in its connection request. Without a token the client gets "The con
 logged in."; with a token the API refuses, "Your session expired."; and "login server is unreachable" if the API does
 not answer. The API must therefore be reachable by `hbbs` on the `--api-port` it was given.
 
+The web client asks `GET /api/webclient` when it opens. With this option it shows only its login until the user signs
+in, without the id field and the server settings. This is a matter of display: `hbbs` is what refuses the connection.
+A web client built before this, or one in front of an older server, shows its usual page.
+
 Sessions are stored in the database (a hash of the token, 90 days): restarting `hbbs` does not log anybody out.
 
 ## Users, groups and the console

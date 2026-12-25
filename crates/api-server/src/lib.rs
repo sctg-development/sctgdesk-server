@@ -870,7 +870,8 @@ async fn user_password_put(
 /// # Where the web client is
 ///
 /// Public. The URL of the web client the console opens to control a device (`WEB_CLIENT_URL`), or `null`
-/// when none is configured.
+/// when none is configured. `login_required` tells the web client that hbbs refuses signed-out users
+/// (`--logged-in-only`).
 #[openapi(tag = "webconsole")]
 #[get("/api/webclient", format = "application/json")]
 async fn webclient() -> Json<WebClientResponse> {
@@ -878,7 +879,17 @@ async fn webclient() -> Json<WebClientResponse> {
         .ok()
         .map(|u| u.trim().to_string())
         .filter(|u| is_valid_web_client_url(u));
-    Json(WebClientResponse { url })
+    Json(WebClientResponse {
+        url,
+        login_required: logged_in_only(),
+    })
+}
+
+/// hbbs runs with `--logged-in-only` (or `LOGGED_IN_ONLY=Y`): it refuses to connect a user who is not signed in.
+fn logged_in_only() -> bool {
+    env::var("LOGGED_IN_ONLY")
+        .unwrap_or_default()
+        .eq_ignore_ascii_case("Y")
 }
 
 /// Tells whether `WEB_CLIENT_URL` can be handed to the console.
@@ -951,9 +962,7 @@ async fn client_config(
             .await
             .ok()
             .and_then(|page| custom_download_page(&page)),
-        logged_in_only: env::var("LOGGED_IN_ONLY")
-            .unwrap_or_default()
-            .eq_ignore_ascii_case("Y"),
+        logged_in_only: logged_in_only(),
     })
 }
 

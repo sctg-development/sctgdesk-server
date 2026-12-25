@@ -306,6 +306,16 @@ def web_rules_for(cfg):
              "            if (mounted) onConnect();\n"
              "          });\n"
              "        }\n      }();"),
+        # Only the login until the user signs in, when hbbs runs with --logged-in-only (login_gate.dart of web-overlay/),
+        # and no menu entry for the servers then: it changes nothing but this browser's own settings
+        Rule(['flutter/lib/main.dart'], "import 'mobile/pages/home_page.dart';\nimport 'mobile/pages/server_page.dart';\n",
+             "import 'mobile/pages/home_page.dart';\nimport 'web/login_gate.dart';\nimport 'mobile/pages/server_page.dart';\n"),
+        Rule(['flutter/lib/main.dart'], '                  ? WebHomePage()\n', '                  ? const WebLoginGate()\n'),
+        Rule(['flutter/lib/mobile/pages/connection_page.dart'], "import 'scan_page.dart';\nimport 'settings_page.dart';\n",
+             "import 'scan_page.dart';\nimport '../../web/login_gate.dart';\nimport 'settings_page.dart';\n"),
+        Rule(['flutter/lib/mobile/pages/connection_page.dart'],
+             "                  : <PopupMenuItem<String>>[]) +\n              [\n                PopupMenuItem(\n                  value: \"server\",",
+             "                  : <PopupMenuItem<String>>[]) +\n              [\n                if (!WebLoginGate.loginRequired)\n                PopupMenuItem(\n                  value: \"server\","),
         # The landing page asks our API server for the download links
         Rule(['flutter/web/client.html'], '__API_SERVER__', api),
         Rule(['flutter/lib/**/*.dart'], 'RustDesk', app),
