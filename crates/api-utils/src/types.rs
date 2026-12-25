@@ -704,6 +704,23 @@ pub struct PeerInfo {
     pub uuid: Option<String>,
     pub version: Option<String>,
     pub ip: Option<String>,
+    /// Same value as `hostname`, under the name the RustDesk client reads in its Groups tab.
+    /// Devices do not report it: it is filled by [`PeerInfo::with_device_name`].
+    #[serde(default)]
+    pub device_name: Option<String>,
+}
+
+impl PeerInfo {
+    /// Copies `hostname` into `device_name` before the peer is sent to a client.
+    ///
+    /// `hostname` is kept because other consumers of the API already read it.
+    ///
+    /// Returns the updated information; `device_name` is `None` when the device never
+    /// reported a hostname.
+    pub fn with_device_name(mut self) -> Self {
+        self.device_name = self.hostname.clone();
+        self
+    }
 }
 
 #[derive(Serialize, Deserialize, Clone, JsonSchema)]

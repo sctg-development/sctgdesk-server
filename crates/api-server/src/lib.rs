@@ -3911,6 +3911,8 @@ mod peers_api_tests {
         assert_eq!(data[0]["user_name"], "bob");
         assert_eq!(data[0]["device_group_name"], "Default");
         assert_eq!(data[0]["note"], "Bob desktop");
+        assert_eq!(data[0]["info"]["device_name"], "bob-pc");
+        assert_eq!(data[0]["info"]["hostname"], "bob-pc");
         assert!(!data[0]["user"].as_str().unwrap_or_default().is_empty());
 
         let _ = std::fs::remove_dir_all(&dir);
