@@ -5,3 +5,4 @@ mod database;
 mod peer;
 mod version;
 pub mod windows_service;
+mod webrtc_signal;

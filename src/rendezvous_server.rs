@@ -1,5 +1,6 @@
 use crate::common::*;
 use crate::peer::*;
+use crate::webrtc_signal::{offer_session_key, Session};
 use hbb_common::{
     allow_err, bail,
     bytes::{Bytes, BytesMut},
@@ -65,6 +66,12 @@ struct Sink {
     tx: SinkType,
     key: Arc<Mutex<Option<Encrypt>>>,
 }
+/// The connection of a controller that sent a WebRTC offer. Unlike in `tcp_punch`, its sink outlives the answer.
+struct WebRtcRoute {
+    session: Session,
+    sink: Arc<Mutex<Option<Sink>>>,
+    answered: bool,
+}
 type Sender = mpsc::UnboundedSender<Data>;
 type Receiver = mpsc::UnboundedReceiver<Data>;
 static ROTATION_RELAY_SERVER: AtomicUsize = AtomicUsize::new(0);
@@ -100,6 +107,7 @@ struct Inner {
 #[derive(Clone)]
 pub struct RendezvousServer {
     tcp_punch: Arc<Mutex<HashMap<SocketAddr, Sink>>>,
+    webrtc: Arc<Mutex<HashMap<SocketAddr, WebRtcRoute>>>,
     pm: PeerMap,
     tx: Sender,
     relay_servers: Arc<RelayServers>,
@@ -149,6 +157,7 @@ impl RendezvousServer {
         let (secure_tcp_pk_b, secure_tcp_sk_b) = box_::gen_keypair();
         let mut rs = Self {
             tcp_punch: Arc::new(Mutex::new(HashMap::new())),
+            webrtc: Default::default(),
             pm,
             tx: tx.clone(),
             relay_servers: Default::default(),
@@ -526,6 +535,10 @@ impl RendezvousServer {
                         }
                     }
                 }
+                Some(rendezvous_message::Union::IceCandidate(ice)) => {
+                    self.handle_ice_candidate(ice, addr).await;
+                    return true;
+                }
                 Some(rendezvous_message::Union::KeyExchange(ex)) => {
                     log::trace!("KeyExchange {:?} <- bytes: {:?}", addr, hex::encode(&bytes));
                     if ex.keys.len() != 2 {
@@ -762,6 +775,7 @@ impl RendezvousServer {
             socket_addr: AddrMangle::encode(addr).into(),
             pk: self.get_pk(&phs.version, phs.id).await,
             relay_server: phs.relay_server.clone(),
+            webrtc_sdp_answer: phs.webrtc_sdp_answer,
             ..Default::default()
         };
         if let Ok(t) = phs.nat_type.enum_value() {
@@ -980,10 +994,14 @@ impl RendezvousServer {
                     peer_addr,
                     addr
                 );
+                let webrtc_sdp_offer = self.open_webrtc_route(addr, &id, ph.webrtc_sdp_offer).await;
                 msg_out.set_punch_hole(PunchHole {
                     socket_addr,
                     nat_type: ph.nat_type,
                     relay_server,
+                    // the device reads it together with the ICE policy of the offer
+                    force_relay: ph.force_relay && !webrtc_sdp_offer.is_empty(),
+                    webrtc_sdp_offer,
                     ..Default::default()
                 });
             }
@@ -1029,10 +1047,97 @@ impl RendezvousServer {
 
     #[inline]
     async fn send_to_tcp(&mut self, msg: RendezvousMessage, addr: SocketAddr) {
+        let Some(msg) = self.answer_webrtc_controller(msg, addr).await else {
+            return;
+        };
         let mut tcp = self.tcp_punch.lock().await.remove(&try_into_v4(addr));
         tokio::spawn(async move {
             Self::send_to_sink(&mut tcp, msg).await;
         });
+    }
+
+    /// Keeps the connection of a controller for the ICE candidates of the device, and returns the offer to forward:
+    /// empty if there is none or if it is not usable, and then the punch goes on without WebRTC.
+    async fn open_webrtc_route(&self, addr: SocketAddr, peer_id: &str, offer: String) -> String {
+        if offer.is_empty() {
+            return offer;
+        }
+        let Some(key) = offer_session_key(&offer) else {
+            log::warn!("Unusable WebRTC offer from {} for {}", addr, peer_id);
+            return String::new();
+        };
+        let addr = try_into_v4(addr);
+        let sink = self.tcp_punch.lock().await.remove(&addr);
+        let mut routes = self.webrtc.lock().await;
+        if sink.is_some() {
+            let route = WebRtcRoute {
+                session: Session::new(peer_id, key),
+                sink: Arc::new(Mutex::new(sink)),
+                answered: false,
+            };
+            routes.insert(addr, route);
+        } else if let Some(route) = routes.get_mut(&addr) {
+            route.session.renew(peer_id, key);
+        } else {
+            return String::new();
+        }
+        offer
+    }
+
+    /// Sends the answer of the device, or a failure, to a controller that made an offer: only the first one, as for
+    /// the others, whose sink is gone once used. Returns the message if `addr` is not such a controller.
+    async fn answer_webrtc_controller(
+        &self,
+        msg: RendezvousMessage,
+        addr: SocketAddr,
+    ) -> Option<RendezvousMessage> {
+        let sink = {
+            let mut routes = self.webrtc.lock().await;
+            let Some(route) = routes.get_mut(&try_into_v4(addr)) else {
+                return Some(msg);
+            };
+            if std::mem::replace(&mut route.answered, true) {
+                return None;
+            }
+            route.sink.clone()
+        };
+        Self::send_to_sink(&mut *sink.lock().await, msg).await;
+        None
+    }
+
+    /// Forwards a candidate to the other side of its session. The device names the controller in `socket_addr`, the
+    /// controller sends none.
+    async fn handle_ice_candidate(&self, ice: IceCandidate, addr: SocketAddr) {
+        let from_controller = ice.socket_addr.is_empty();
+        let controller = if from_controller {
+            addr
+        } else {
+            AddrMangle::decode(&ice.socket_addr)
+        };
+        let (peer_id, sink) = {
+            let mut routes = self.webrtc.lock().await;
+            let Some(route) = routes.get_mut(&try_into_v4(controller)) else {
+                log::debug!("Dropped an ICE candidate from {}: no session", addr);
+                return;
+            };
+            if !route.session.admit(&ice, from_controller) {
+                log::debug!("Dropped an ICE candidate from {}: not admitted", addr);
+                return;
+            }
+            (route.session.peer_id.clone(), route.sink.clone())
+        };
+        let mut msg_out = RendezvousMessage::new();
+        msg_out.set_ice_candidate(IceCandidate {
+            session_key: ice.session_key,
+            candidate: ice.candidate,
+            ..Default::default()
+        });
+        if !from_controller {
+            Self::send_to_sink(&mut *sink.lock().await, msg_out).await;
+        } else if let Some(peer) = self.pm.get_in_memory(&peer_id).await {
+            let peer_addr = peer.read().await.socket_addr;
+            self.tx.send(Data::Msg(msg_out.into(), peer_addr)).ok();
+        }
     }
 
     #[inline]
@@ -1060,6 +1165,9 @@ impl RendezvousServer {
         msg: RendezvousMessage,
         addr: SocketAddr,
     ) -> ResultType<()> {
+        let Some(msg) = self.answer_webrtc_controller(msg, addr).await else {
+            return Ok(());
+        };
         let mut sink = self.tcp_punch.lock().await.remove(&try_into_v4(addr));
         Self::send_to_sink(&mut sink, msg).await;
         Ok(())
@@ -1436,6 +1544,7 @@ impl RendezvousServer {
         }
         if sink.is_none() {
             self.tcp_punch.lock().await.remove(&try_into_v4(addr));
+            self.webrtc.lock().await.remove(&try_into_v4(addr));
         }
         log::debug!("Tcp connection from {:?} closed", addr);
         Ok(())
