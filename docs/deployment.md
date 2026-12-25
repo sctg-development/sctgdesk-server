@@ -180,7 +180,7 @@ the `Host` header and `X-Forwarded-Proto` unchanged.
 ## Only logged-in users can control
 
 `--logged-in-only` (`LOGGED_IN_ONLY=Y`) makes `hbbs` call `POST /api/currentUser` of its own API with the token the
-client sends in its connection request. Without a token the client gets "The connection is not allowed. You have not
+client sends in its connection request or relay request. Without a token the client gets "The connection is not allowed. You have not
 logged in."; with a token the API refuses, "Your session expired."; and "login server is unreachable" if the API does
 not answer. The API must therefore be reachable by `hbbs` on the `--api-port` it was given.
 
