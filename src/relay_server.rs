@@ -3,6 +3,7 @@ use async_trait::async_trait;
 use hbb_common::{
     allow_err, bail,
     bytes::{Bytes, BytesMut},
+    bytes_codec::BytesCodec,
     futures_util::{sink::SinkExt, stream::StreamExt},
     log,
     protobuf::Message as _,
@@ -17,8 +18,11 @@ use hbb_common::{
         sync::{Mutex, RwLock},
         time::{interval, Duration},
     },
+    tokio_util::codec::Decoder,
     ResultType,
 };
+use hbbs::relay_approval::{self, Approvals};
+use once_cell::sync::OnceCell;
 use sodiumoxide::crypto::sign;
 use std::{
     collections::{HashMap, HashSet},
@@ -36,6 +40,8 @@ lazy_static::lazy_static! {
     static ref BLACKLIST: RwLock<HashSet<String>> = Default::default();
     static ref BLOCKLIST: RwLock<HashSet<String>> = Default::default();
 }
+/// Set when only the sessions that hbbs approved are relayed (RELAY_APPROVAL=Y)
+static APPROVALS: OnceCell<Approvals> = OnceCell::new();
 
 static DOWNGRADE_THRESHOLD_100: AtomicUsize = AtomicUsize::new(66); // 0.66
 static DOWNGRADE_START_CHECK: AtomicUsize = AtomicUsize::new(1_800_000); // in ms
@@ -77,6 +83,13 @@ pub async fn start(port: &str, key: &str) -> ResultType<()> {
         "#blocklist({}): {}",
         BLOCKLIST_FILE,
         BLOCKLIST.read().await.len()
+    );
+    if relay_approval::enabled() {
+        APPROVALS.set(Approvals::new(&key)?).ok();
+    }
+    log::info!(
+        "RELAY_APPROVAL={}",
+        if APPROVALS.get().is_some() { "Y" } else { "N" }
     );
     let port: u16 = port.parse()?;
     log::info!("Listening on tcp :{}", port);
@@ -370,6 +383,16 @@ async fn handle_connection(
             let mut stream = stream;
             let mut buffer = [0; 1024];
             if let Ok(Ok(n)) = timeout(1000, stream.read(&mut buffer[..])).await {
+                // hbbs on the same machine sends its approvals on this port too
+                if let Some(approvals) = APPROVALS.get() {
+                    let frame = BytesCodec::new().decode(&mut BytesMut::from(&buffer[..n]));
+                    if let Ok(Some(frame)) = frame {
+                        if relay_approval::is_approval(&frame) {
+                            approvals.receive(&frame, addr);
+                            return;
+                        }
+                    }
+                }
                 if let Ok(data) = std::str::from_utf8(&buffer[..n]) {
                     let res = check_cmd(data, limiter).await;
                     stream.write(res.as_bytes()).await.ok();
@@ -425,6 +448,12 @@ async fn make_pair(
 async fn make_pair_(stream: impl StreamTrait, addr: SocketAddr, key: &str, limiter: Limiter) {
     let mut stream = stream;
     if let Ok(Some(Ok(bytes))) = timeout(30_000, stream.recv()).await {
+        if let Some(approvals) = APPROVALS.get() {
+            if relay_approval::is_approval(&bytes) {
+                approvals.receive(&bytes, addr);
+                return;
+            }
+        }
         if let Ok(msg_in) = RendezvousMessage::parse_from_bytes(&bytes) {
             if let Some(rendezvous_message::Union::RequestRelay(rf)) = msg_in.union {
                 if !key.is_empty() && rf.licence_key != key {
@@ -432,8 +461,24 @@ async fn make_pair_(stream: impl StreamTrait, addr: SocketAddr, key: &str, limit
                     return;
                 }
                 if !rf.uuid.is_empty() {
-                    let mut peer = PEERS.lock().await.remove(&rf.uuid);
+                    if let Some(approvals) = APPROVALS.get() {
+                        if !approvals.admits(&rf.uuid).await {
+                            log::warn!(
+                                "Relay request {} from {} refused: not approved by hbbs",
+                                rf.uuid,
+                                addr
+                            );
+                            return;
+                        }
+                    }
+                    // one lock for both steps: the two ends can arrive at the same time
+                    let mut peers = PEERS.lock().await;
+                    let mut peer = peers.remove(&rf.uuid);
                     if let Some(peer) = peer.as_mut() {
+                        drop(peers);
+                        if let Some(approvals) = APPROVALS.get() {
+                            approvals.joined(&rf.uuid);
+                        }
                         log::info!("Relayrequest {} from {} got paired", rf.uuid, addr);
                         let id = format!("{}:{}", addr.ip(), addr.port());
                         USAGE.write().await.insert(id.clone(), Default::default());
@@ -451,7 +496,8 @@ async fn make_pair_(stream: impl StreamTrait, addr: SocketAddr, key: &str, limit
                         USAGE.write().await.remove(&id);
                     } else {
                         log::info!("New relay request {} from {}", rf.uuid, addr);
-                        PEERS.lock().await.insert(rf.uuid.clone(), Box::new(stream));
+                        peers.insert(rf.uuid.clone(), Box::new(stream));
+                        drop(peers);
                         sleep(30.).await;
                         PEERS.lock().await.remove(&rf.uuid);
                     }

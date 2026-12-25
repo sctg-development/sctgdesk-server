@@ -151,6 +151,7 @@ fn run_server() -> ResultType<()> {
         , --mask=[MASK] 'Determine if the connection comes from LAN, e.g. 192.168.0.0/16'
         -k, --key=[KEY] 'Only allow the client with the same key'
         , --logged-in-only 'Only allow logged in user to control'
+        , --relay-approval 'Tells the relays which sessions to accept: start hbbr with it too; can also be set with RELAY_APPROVAL=Y'
         , --allow-remote-backup 'Lets an administrator download a backup (database, key pair and configuration) with GET /api/backup; can also be set with ALLOW_REMOTE_BACKUP=Y'
         , --windows-service 'Runs hbbs as a Windows service (put it in the binPath of sc.exe create, not for a console)'
         , --require-kx-v1 'Refuse TCP key exchange version 0 (clients older than the signed key exchange); can also be set with REQUIRE_KX_V1=Y'",
