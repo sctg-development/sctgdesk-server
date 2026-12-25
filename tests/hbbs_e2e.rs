@@ -285,6 +285,10 @@ fn create_symmetric_key_msg(their_pk_b: [u8; 32]) -> (Bytes, Bytes, secretbox::K
 
 /// Connects to the rendezvous server and performs the key exchange as the client does.
 async fn connect_and_exchange_keys(public_key: &str) -> ResultType<Stream> {
+    connect_and_exchange_keys_at("127.0.0.1", public_key).await
+}
+
+async fn connect_and_exchange_keys_at(host: &str, public_key: &str) -> ResultType<Stream> {
     use base64::Engine;
     let rs_pk = base64::engine::general_purpose::STANDARD
         .decode(public_key)
@@ -293,7 +297,7 @@ async fn connect_and_exchange_keys(public_key: &str) -> ResultType<Stream> {
         .map(sign::PublicKey)
         .ok_or_else(|| hbb_common::anyhow::anyhow!("invalid public key"))?;
     let mut conn =
-        socket_client::connect_tcp(format!("127.0.0.1:{RENDEZVOUS_PORT}"), CONNECT_TIMEOUT).await?;
+        socket_client::connect_tcp(format!("{host}:{RENDEZVOUS_PORT}"), CONNECT_TIMEOUT).await?;
     let first = timeout(READ_TIMEOUT, conn.next())
         .await?
         .ok_or_else(|| hbb_common::anyhow::anyhow!("no first message"))??;
@@ -347,7 +351,13 @@ async fn connect_and_exchange_keys(public_key: &str) -> ResultType<Stream> {
 
 /// Sends a punch hole request with `token` and returns its answer within 15 s.
 async fn punch_hole(public_key: &str, token: &str) -> PunchHoleResponse {
-    let mut conn = connect_and_exchange_keys(public_key).await.unwrap();
+    punch_hole_at("127.0.0.1", public_key, token).await
+}
+
+async fn punch_hole_at(host: &str, public_key: &str, token: &str) -> PunchHoleResponse {
+    let mut conn = connect_and_exchange_keys_at(host, public_key)
+        .await
+        .unwrap();
     let mut msg = RendezvousMessage::new();
     msg.set_punch_hole_request(PunchHoleRequest {
         id: "123456789".into(),
@@ -435,6 +445,157 @@ async fn logged_in_only_checks_tokens_on_the_configured_api_port() {
             .contains("session expired"),
         "unexpected answer: {answer:?}"
     );
+}
+
+// ---- which devices are online ----
+
+/// This machine from outside: hbbs treats the loopback in another way (local commands, never a logged in address).
+fn own_address() -> std::net::IpAddr {
+    local_ip_address::local_ip().expect("these tests need a network interface")
+}
+
+/// The next message that is not the offer of a key exchange.
+async fn next_message(conn: &mut Stream) -> rendezvous_message::Union {
+    loop {
+        let bytes = conn.next_timeout(5_000).await.expect("no answer").unwrap();
+        match RendezvousMessage::parse_from_bytes(&bytes).unwrap().union {
+            Some(rendezvous_message::Union::KeyExchange(_)) => {}
+            Some(message) => return message,
+            None => panic!("empty message"),
+        }
+    }
+}
+
+/// Registers the device `id` from `host`, where hbbs then sees it online for 30 s.
+async fn register(host: std::net::IpAddr, id: &str) {
+    let mut conn = socket_client::connect_tcp(format!("{host}:{RENDEZVOUS_PORT}"), CONNECT_TIMEOUT)
+        .await
+        .unwrap();
+    let mut msg = RendezvousMessage::new();
+    msg.set_register_pk(RegisterPk {
+        id: id.into(),
+        uuid: format!("uuid of {id}").into_bytes().into(),
+        pk: vec![7; 32].into(),
+        ..Default::default()
+    });
+    conn.send(&msg).await.unwrap();
+    match next_message(&mut conn).await {
+        rendezvous_message::Union::RegisterPkResponse(r) => {
+            assert_eq!(r.result, register_pk_response::Result::OK.into())
+        }
+        other => panic!("expected a RegisterPkResponse, got {other:?}"),
+    }
+    // then its heartbeat: an unchanged key alone does not put it online again after a restart
+    let udp = std::net::UdpSocket::bind((host, 0)).unwrap();
+    udp.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+    let mut msg = RendezvousMessage::new();
+    msg.set_register_peer(RegisterPeer {
+        id: id.into(),
+        ..Default::default()
+    });
+    udp.send_to(&msg.write_to_bytes().unwrap(), (host, RENDEZVOUS_PORT))
+        .unwrap();
+    let mut answer = [0u8; 1024];
+    let n = udp.recv(&mut answer).expect("no answer to the heartbeat");
+    match RendezvousMessage::parse_from_bytes(&answer[..n])
+        .unwrap()
+        .union
+    {
+        Some(rendezvous_message::Union::RegisterPeerResponse(r)) => assert!(!r.request_pk),
+        other => panic!("expected a RegisterPeerResponse, got {other:?}"),
+    }
+}
+
+/// The states as the client asks them, from outside, for "online001", an id that does not exist, and "online001".
+async fn online_states() -> Vec<u8> {
+    let nat_port = RENDEZVOUS_PORT - 1;
+    let mut conn =
+        socket_client::connect_tcp(format!("{}:{nat_port}", own_address()), CONNECT_TIMEOUT)
+            .await
+            .unwrap();
+    let mut msg = RendezvousMessage::new();
+    msg.set_online_request(OnlineRequest {
+        id: "online001".into(),
+        peers: vec!["online001".into(), "nobody999".into(), "online001".into()],
+        ..Default::default()
+    });
+    conn.send(&msg).await.unwrap();
+    match next_message(&mut conn).await {
+        rendezvous_message::Union::OnlineResponse(r) => r.states.to_vec(),
+        other => panic!("expected an OnlineResponse, got {other:?}"),
+    }
+}
+
+const SEEN_ONLINE: [u8; 1] = [0b1010_0000];
+const ALL_OFFLINE: [u8; 1] = [0];
+
+#[hbb_common::tokio::test(crate = "hbb_common::tokio")]
+async fn anybody_sees_who_is_online_by_default() {
+    let _lock = ONE_SERVER_AT_A_TIME
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let _server = Server::start(&["--logged-in-only"], &[]);
+    register("127.0.0.1".parse().unwrap(), "online001").await;
+    assert_eq!(online_states().await, SEEN_ONLINE);
+}
+
+#[hbb_common::tokio::test(crate = "hbb_common::tokio")]
+async fn the_device_of_a_user_opens_the_online_states_to_its_address() {
+    let _lock = ONE_SERVER_AT_A_TIME
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let args = ["--logged-in-only", "--online-logged-in-only"];
+    let mut server = Server::start(&args, &[]);
+    register("127.0.0.1".parse().unwrap(), "online001").await;
+    assert_eq!(online_states().await, ALL_OFFLINE);
+    // anybody can register a device: it does not count while nobody is logged in on it
+    register(own_address(), "stranger1").await;
+    assert_eq!(online_states().await, ALL_OFFLINE);
+    // the login comes from the loopback, which does not count: only the device links it to the address
+    login(&server, "admin", "Hello,world!", "stranger1");
+    assert_eq!(online_states().await, SEEN_ONLINE);
+    // the owner is in the database, so a restart does not lose it
+    server.restart(&args);
+    register("127.0.0.1".parse().unwrap(), "online001").await;
+    assert_eq!(online_states().await, ALL_OFFLINE);
+    register(own_address(), "stranger1").await;
+    assert_eq!(online_states().await, SEEN_ONLINE);
+}
+
+#[hbb_common::tokio::test(crate = "hbb_common::tokio")]
+async fn a_token_opens_the_online_states_to_the_address_it_comes_from() {
+    let _lock = ONE_SERVER_AT_A_TIME
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    // the address of an API request, as a reverse proxy passes it
+    let server = Server::start(&[], &[("ONLINE_LOGGED_IN_ONLY", "Y")]);
+    register("127.0.0.1".parse().unwrap(), "online001").await;
+    let token = login(&server, "admin", "Hello,world!", "not registered");
+    let list_devices = |token: &str| {
+        let headers = format!(
+            "X-Real-IP: {}\r\nAuthorization: Bearer {token}\r\nAccept: application/json\r\n",
+            own_address()
+        );
+        server
+            .get_with_headers("/api/peers?current=1&pageSize=1", &headers)
+            .0
+    };
+    assert_eq!(list_devices("AAAA"), 401);
+    assert_eq!(online_states().await, ALL_OFFLINE);
+    assert_eq!(list_devices(&token), 200);
+    assert_eq!(online_states().await, SEEN_ONLINE);
+    drop(server);
+
+    // the address of a connection request
+    let server = Server::start(&["--logged-in-only", "--online-logged-in-only"], &[]);
+    register("127.0.0.1".parse().unwrap(), "online001").await;
+    let token = login(&server, "admin", "Hello,world!", "not registered");
+    let public_key = server.public_key();
+    let host = own_address().to_string();
+    punch_hole_at(&host, &public_key, "abc").await;
+    assert_eq!(online_states().await, ALL_OFFLINE);
+    punch_hole_at(&host, &public_key, &token).await;
+    assert_eq!(online_states().await, SEEN_ONLINE);
 }
 
 // ---- the history of the connections, with the protocol of the RustDesk clients (issue #29) ----

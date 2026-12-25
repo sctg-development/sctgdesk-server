@@ -104,6 +104,17 @@ impl Database {
         .await?)
     }
 
+    /// Whether a user is logged in on one of these devices (the API server writes the owner of a device at the login).
+    pub async fn any_has_owner(&self, ids: &[String]) -> ResultType<bool> {
+        Ok(sqlx::query_scalar(
+            r#"select exists(select 1 from peer where id in (select value from json_each(?))
+               and "user" in (select guid from "user"))"#,
+        )
+        .bind(serde_json::to_string(ids)?)
+        .fetch_one(self.pool.get().await?.deref_mut())
+        .await?)
+    }
+
     pub async fn insert_peer(
         &self,
         id: &str,

@@ -18,6 +18,7 @@ mod bearer;
 mod database;
 mod password;
 mod profile;
+pub mod signed_in;
 mod state;
 
 pub use utils::{SessionId, UserId};

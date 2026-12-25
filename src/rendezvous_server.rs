@@ -45,6 +45,7 @@ use std::{
 };
 
 use reqwest::Client;
+use sctgdesk_api_server::signed_in;
 use serde_json::json;
 
 #[derive(Clone, Debug)]
@@ -106,6 +107,11 @@ pub struct RendezvousServer {
     relay_servers0: Arc<RelayServers>,
     rendezvous_servers: Arc<Vec<String>>,
     inner: Arc<Inner>,
+}
+
+/// --online-logged-in-only, or ONLINE_LOGGED_IN_ONLY=Y in the environment.
+fn online_logged_in_only() -> bool {
+    std::env::var("ONLINE_LOGGED_IN_ONLY").is_ok_and(|v| v.eq_ignore_ascii_case("Y"))
 }
 
 enum LoopFailure {
@@ -188,6 +194,11 @@ impl RendezvousServer {
                 "N"
             }
         );
+        if online_logged_in_only()
+            && !std::env::var("LOGGED_IN_ONLY").is_ok_and(|v| v.eq_ignore_ascii_case("Y"))
+        {
+            log::warn!("ONLINE_LOGGED_IN_ONLY without LOGGED_IN_ONLY: the answer to a connection request still tells whether a device is online");
+        }
         if test_addr.to_lowercase() != "no" {
             let test_addr = if test_addr.is_empty() {
                 listener.local_addr()?
@@ -868,6 +879,7 @@ impl RendezvousServer {
                     }
                 };
                 if res.status().is_success() {
+                    signed_in::record(addr.ip());
                     match res.json::<serde_json::Value>().await {
                         Ok(response_body) => log::debug!("Username: {}", response_body["name"]),
                         Err(err) => log::debug!(
@@ -998,14 +1010,52 @@ impl RendezvousServer {
         }
     }
 
+    /// Whether `addr` may know which devices are online. An `OnlineRequest` has no token, and anybody can write any id
+    /// in it: with ONLINE_LOGGED_IN_ONLY=Y or --online-logged-in-only the address has to be one where a user is
+    /// logged in. That is where an authenticated request came from lately, or where a device that belongs to a user is
+    /// registered now. A device without an owner proves nothing, since anybody can register one.
+    async fn may_see_online(&self, addr: SocketAddr) -> bool {
+        if !online_logged_in_only() || signed_in::contains(addr.ip()) {
+            return true;
+        }
+        let Some(network) = signed_in::network_of(addr.ip()) else {
+            return false;
+        };
+        let ids = self
+            .pm
+            .ids_where(|peer| {
+                (peer.last_reg_time.elapsed().as_millis() as i64) < REG_TIMEOUT
+                    && signed_in::network_of(peer.socket_addr.ip()) == Some(network)
+            })
+            .await;
+        if ids.is_empty() {
+            return false;
+        }
+        match self.pm.db.any_has_owner(&ids).await {
+            Ok(has_owner) => has_owner,
+            Err(err) => {
+                log::error!("online-logged-in-only: cannot read the owners: {}", err);
+                false
+            }
+        }
+    }
+
     #[inline]
     async fn handle_online_request(
         &mut self,
         stream: &mut FramedStream,
         peers: Vec<String>,
+        addr: SocketAddr,
     ) -> ResultType<()> {
         let mut states = BytesMut::zeroed((peers.len() + 7) / 8);
-        for (i, peer_id) in peers.iter().enumerate() {
+        // the others get the usual answer, with every device offline
+        let known = if self.may_see_online(addr).await {
+            &peers[..]
+        } else {
+            log::debug!("Online request from {}: no logged in user there", addr);
+            &[]
+        };
+        for (i, peer_id) in known.iter().enumerate() {
             if let Some(peer) = self.pm.get_in_memory(peer_id).await {
                 let elapsed = peer.read().await.last_reg_time.elapsed().as_millis() as i64;
                 // bytes index from left to right
@@ -1352,7 +1402,7 @@ impl RendezvousServer {
                             stream.send(&msg_out).await.ok();
                         }
                         Some(rendezvous_message::Union::OnlineRequest(or)) => {
-                            allow_err!(rs.handle_online_request(&mut stream, or.peers).await);
+                            allow_err!(rs.handle_online_request(&mut stream, or.peers, addr).await);
                         }
                         _ => {}
                     }

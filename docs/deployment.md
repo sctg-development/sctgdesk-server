@@ -186,6 +186,34 @@ not answer. The API must therefore be reachable by `hbbs` on the `--api-port` it
 
 Sessions are stored in the database (a hash of the token, 90 days): restarting `hbbs` does not log anybody out.
 
+### Only logged-in users see who is online
+
+The clients ask on port 21115 which of the devices they list are online. That question carries no token, so by default
+`hbbs` answers it to anybody who knows an id. With `--online-logged-in-only` (`ONLINE_LOGGED_IN_ONLY=Y`) it only
+answers an address where a user is logged in, and tells everybody else that all the devices are offline. Use it
+together with `--logged-in-only`: without that one, the answer to a connection request still tells whether a device is
+online.
+
+An address counts when:
+
+- a device registered from it belongs to a user, that is, somebody logged in on it; or
+- a request with a valid token came from it in the last 24 hours, to the API or, with `--logged-in-only`, to connect.
+
+An IPv6 address stands for its /64 network. What to expect:
+
+- Everybody behind the same public address (a company, a mobile operator) gets the answer that a logged-in user of
+  that address gets. The server cannot tell them apart.
+- **Behind a reverse proxy**, the API has to receive the address of the client in `X-Real-IP` (nginx:
+  `proxy_set_header X-Real-IP $remote_addr;`, HAProxy: `http-request set-header X-Real-IP %[src]`). With a CDN in
+  front, the proxy first has to restore the address of the client (nginx: `real_ip_header` and `set_real_ip_from`).
+  Without it only the first rule and connection requests count.
+- `hbbs` has to see the addresses of the clients too. If a container network or a TCP proxy replaces them all with
+  one address, everybody shares it and the option protects nothing.
+- A device that registers is not affected by a restart of `hbbs`. A client that does not register, such as an iPhone,
+  can show every device offline after a restart, on a new network, or if it reaches the API over IPv6 and `hbbs` over
+  IPv4, until its next request with a token (opening the app, or a connection). Connections still work.
+- With an API database other than that of `hbbs` (`DB_URL`), only the second rule counts.
+
 ## Users, groups and the console
 
 Open `http://<server>:21114/` (or your TLS address), log in as `admin` with the default password `Hello,world!` and
