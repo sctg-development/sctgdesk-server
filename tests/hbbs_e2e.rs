@@ -1388,3 +1388,329 @@ async fn a_group_is_deleted_only_when_it_has_no_user() {
         404
     );
 }
+
+// ---- the approval of relay sessions (--relay-approval) ----
+
+/// hbbr with the key pair of a running hbbs.
+struct Relay {
+    child: Child,
+    host: String,
+    port: u16,
+}
+
+impl Relay {
+    /// A free port whose second next one, for the WebSockets, is free too.
+    fn free_port() -> u16 {
+        loop {
+            let first = TcpListener::bind(("0.0.0.0", 0)).unwrap();
+            let port = first.local_addr().unwrap().port();
+            if port < 65_000 && TcpListener::bind(("0.0.0.0", port + 2)).is_ok() {
+                return port;
+            }
+        }
+    }
+
+    fn start(server: &Server, host: &str, port: u16, args: &[&str]) -> Relay {
+        let child = Command::new(env!("CARGO_BIN_EXE_hbbr"))
+            .arg(format!("--port={port}"))
+            .args(["-k", "_"])
+            .args(args)
+            .current_dir(&server.dir)
+            .env_remove("RELAY_APPROVAL")
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        let start = Instant::now();
+        while TcpStream::connect(("127.0.0.1", port + 2)).is_err() {
+            assert!(start.elapsed() < STARTUP_TIMEOUT, "hbbr did not start");
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        Relay {
+            child,
+            host: host.to_owned(),
+            port,
+        }
+    }
+
+    /// Connects like a client and asks for the session `uuid`. Over TCP, hbbr takes 127.0.0.1 for its administrator.
+    async fn join(&self, key: &str, uuid: &str) -> RelayClient {
+        let mut client = if self.host == "127.0.0.1" {
+            let url = format!("ws://127.0.0.1:{}", self.port + 2);
+            RelayClient::Ws(tokio_tungstenite::connect_async(url).await.unwrap().0)
+        } else {
+            RelayClient::Tcp(
+                hbb_common::tcp::FramedStream::new(
+                    format!("{}:{}", self.host, self.port),
+                    None,
+                    5_000,
+                )
+                .await
+                .unwrap(),
+            )
+        };
+        let mut msg = RendezvousMessage::new();
+        msg.set_request_relay(RequestRelay {
+            licence_key: key.to_owned(),
+            uuid: uuid.to_owned(),
+            ..Default::default()
+        });
+        client.send(msg.write_to_bytes().unwrap()).await;
+        client
+    }
+}
+
+impl Drop for Relay {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+enum RelayClient {
+    Tcp(hbb_common::tcp::FramedStream),
+    Ws(
+        tokio_tungstenite::WebSocketStream<
+            tokio_tungstenite::MaybeTlsStream<hbb_common::tokio::net::TcpStream>,
+        >,
+    ),
+}
+
+impl RelayClient {
+    async fn send(&mut self, bytes: Vec<u8>) {
+        use hbb_common::futures_util::SinkExt;
+        // an error is a refusal, which `reaches` finds
+        match self {
+            RelayClient::Tcp(s) => drop(s.send_bytes(bytes.into()).await),
+            RelayClient::Ws(s) => drop(s.send(tungstenite::Message::Binary(bytes)).await),
+        }
+    }
+
+    async fn next(&mut self) -> Option<Vec<u8>> {
+        use hbb_common::futures_util::StreamExt;
+        match self {
+            RelayClient::Tcp(s) => Some(s.next().await?.ok()?.to_vec()),
+            RelayClient::Ws(s) => match s.next().await?.ok()? {
+                tungstenite::Message::Binary(bytes) => Some(bytes),
+                _ => None,
+            },
+        }
+    }
+
+    /// Whether what this client sends arrives at the other one.
+    async fn reaches(&mut self, other: &mut RelayClient) -> bool {
+        // the relay may still be waiting for the approval, longer than the 5 s it takes to give up
+        hbb_common::tokio::time::sleep(Duration::from_millis(300)).await;
+        self.send(b"hello".to_vec()).await;
+        matches!(timeout(7_000, other.next()).await, Ok(Some(bytes)) if bytes == b"hello")
+    }
+}
+
+const RELAY_DEVICE: &str = "123456789";
+
+/// A device registered over UDP, the way the official client does.
+async fn register_relay_device() -> hbb_common::udp::FramedSocket {
+    let mut socket = hbb_common::udp::FramedSocket::new("127.0.0.1:0")
+        .await
+        .unwrap();
+    let hbbs = format!("127.0.0.1:{RENDEZVOUS_PORT}");
+    let mut msg = RendezvousMessage::new();
+    msg.set_register_pk(RegisterPk {
+        id: RELAY_DEVICE.into(),
+        uuid: b"uuid"[..].into(),
+        pk: b"pk"[..].into(),
+        ..Default::default()
+    });
+    socket.send(&msg, hbbs.clone()).await.unwrap();
+    relay_device_message(&mut socket).await;
+    let mut msg = RendezvousMessage::new();
+    msg.set_register_peer(RegisterPeer {
+        id: RELAY_DEVICE.into(),
+        ..Default::default()
+    });
+    socket.send(&msg, hbbs).await.unwrap();
+    relay_device_message(&mut socket).await;
+    socket
+}
+
+async fn relay_device_message(
+    socket: &mut hbb_common::udp::FramedSocket,
+) -> rendezvous_message::Union {
+    let (bytes, _) = timeout(5_000, socket.next())
+        .await
+        .expect("nothing arrived at the device")
+        .unwrap()
+        .unwrap();
+    RendezvousMessage::parse_from_bytes(&bytes)
+        .unwrap()
+        .union
+        .unwrap()
+}
+
+/// The controller asks for the device on the relay: the session uuid is its own. Returns what the device received.
+async fn ask_for_session(
+    key: &str,
+    device: &mut hbb_common::udp::FramedSocket,
+    uuid: &str,
+) -> (Stream, RequestRelay) {
+    let mut conn = connect_and_exchange_keys(key).await.unwrap();
+    let mut msg = RendezvousMessage::new();
+    msg.set_request_relay(RequestRelay {
+        id: RELAY_DEVICE.into(),
+        uuid: uuid.into(),
+        ..Default::default()
+    });
+    conn.send(&msg).await.unwrap();
+    match relay_device_message(device).await {
+        rendezvous_message::Union::RequestRelay(rf) => (conn, rf),
+        other => panic!("expected a RequestRelay, got {other:?}"),
+    }
+}
+
+/// The device answers a punch hole request with a relay session of its own.
+async fn answer_with_relay(key: &str, controller: Bytes, uuid: &str) {
+    let mut conn = connect_and_exchange_keys(key).await.unwrap();
+    let mut rr = RelayResponse {
+        socket_addr: controller,
+        uuid: uuid.into(),
+        ..Default::default()
+    };
+    rr.set_id(RELAY_DEVICE.into());
+    let mut msg = RendezvousMessage::new();
+    msg.set_relay_response(rr);
+    conn.send(&msg).await.unwrap();
+    // read by hbbs before the connection is closed
+    hbb_common::tokio::time::sleep(Duration::from_millis(300)).await;
+}
+
+/// Both ends of a session, on a relay reached at `host`. hbbs runs with --relay-approval.
+async fn only_forwarded_sessions_are_relayed(host: &str) {
+    let port = Relay::free_port();
+    let relay_arg = format!("--relay-servers={host}:{port}");
+    let server = Server::start(&["-k", "_", "--relay-approval", &relay_arg], &[]);
+    let relay = Relay::start(&server, host, port, &["--relay-approval"]);
+    let key = server.public_key();
+    let mut device = register_relay_device().await;
+
+    // a session that hbbs knows nothing about
+    let (mut a, mut b) = (
+        relay.join(&key, "made-up").await,
+        relay.join(&key, "made-up").await,
+    );
+    assert!(!a.reaches(&mut b).await, "a made-up session was relayed");
+
+    // the controller chooses the session; nobody can use it a second time
+    let (_conn, rf) = ask_for_session(&key, &mut device, "from-the-controller").await;
+    let mut b = relay.join(&key, &rf.uuid).await;
+    let mut a = relay.join(&key, "from-the-controller").await;
+    assert!(a.reaches(&mut b).await, "a forwarded session was refused");
+    assert!(b.reaches(&mut a).await);
+    let mut c = relay.join(&key, "from-the-controller").await;
+    let mut d = relay.join(&key, "from-the-controller").await;
+    assert!(!c.reaches(&mut d).await, "a session was joined twice");
+
+    // the clients arrive before the approval, both at once
+    let (mut a, mut b) = (
+        relay.join(&key, "early").await,
+        relay.join(&key, "early").await,
+    );
+    hbb_common::tokio::time::sleep(Duration::from_millis(500)).await;
+    let _conn = ask_for_session(&key, &mut device, "early").await;
+    assert!(a.reaches(&mut b).await, "an early client was refused");
+
+    // the device chooses the session, in its answer to a punch hole request
+    let mut conn = connect_and_exchange_keys(&key).await.unwrap();
+    let mut msg = RendezvousMessage::new();
+    msg.set_punch_hole_request(PunchHoleRequest {
+        id: RELAY_DEVICE.into(),
+        licence_key: key.clone(),
+        ..Default::default()
+    });
+    conn.send(&msg).await.unwrap();
+    let controller = match relay_device_message(&mut device).await {
+        rendezvous_message::Union::PunchHole(ph) => ph.socket_addr,
+        rendezvous_message::Union::FetchLocalAddr(fla) => fla.socket_addr,
+        other => panic!("expected a punch hole request, got {other:?}"),
+    };
+    answer_with_relay(&key, controller.clone(), "from-the-device").await;
+    let answer = conn.next_timeout(5_000).await.unwrap().unwrap();
+    let uuid = match RendezvousMessage::parse_from_bytes(&answer).unwrap().union {
+        Some(rendezvous_message::Union::RelayResponse(rr)) => rr.uuid,
+        other => panic!("expected a RelayResponse, got {other:?}"),
+    };
+    let (mut a, mut b) = (relay.join(&key, &uuid).await, relay.join(&key, &uuid).await);
+    assert!(
+        a.reaches(&mut b).await,
+        "the session of a device was refused"
+    );
+
+    // an answer that no request asked for: the one above is used up
+    answer_with_relay(&key, controller, "unasked").await;
+    let (mut a, mut b) = (
+        relay.join(&key, "unasked").await,
+        relay.join(&key, "unasked").await,
+    );
+    assert!(!a.reaches(&mut b).await, "an unasked session was relayed");
+}
+
+#[hbb_common::tokio::test(crate = "hbb_common::tokio")]
+async fn relay_approval_on_the_same_machine() {
+    let _lock = ONE_SERVER_AT_A_TIME
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    // the approvals arrive on the administration channel of hbbr, the clients on its WebSocket port
+    only_forwarded_sessions_are_relayed("127.0.0.1").await;
+}
+
+#[hbb_common::tokio::test(crate = "hbb_common::tokio")]
+async fn relay_approval_over_the_network() {
+    let _lock = ONE_SERVER_AT_A_TIME
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    // the approvals and the TCP clients arrive as on a relay of another machine
+    match local_ip_address::local_ip() {
+        Ok(ip) if ip.is_ipv4() && !ip.is_loopback() => {
+            only_forwarded_sessions_are_relayed(&ip.to_string()).await
+        }
+        _ => println!("no network address on this machine: not tested"),
+    }
+}
+
+#[hbb_common::tokio::test(crate = "hbb_common::tokio")]
+async fn without_relay_approval_any_session_is_relayed() {
+    let _lock = ONE_SERVER_AT_A_TIME
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let server = Server::start(&["-k", "_"], &[]);
+    let relay = Relay::start(&server, "127.0.0.1", Relay::free_port(), &[]);
+    let key = server.public_key();
+    let (mut a, mut b) = (relay.join(&key, "any").await, relay.join(&key, "any").await);
+    assert!(a.reaches(&mut b).await);
+}
+
+#[test]
+fn relay_approval_needs_the_key_pair() {
+    let dir = std::env::temp_dir().join(format!("approval-e2e-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    // hbbr without a key, and hbbs with a public key whose private half it does not have
+    for (binary, args) in [
+        (env!("CARGO_BIN_EXE_hbbr"), vec!["--port=0"]),
+        (
+            env!("CARGO_BIN_EXE_hbbs"),
+            vec!["-k", "OeVuKk5nlHiXp+APNn0Y3pC1Iwpwn44JGqrQCsWqmBw="],
+        ),
+    ] {
+        let out = Command::new(binary)
+            .args(args)
+            .arg("--relay-approval")
+            .current_dir(&dir)
+            .env_remove("KEY")
+            .env_remove("DB_URL")
+            .output()
+            .unwrap();
+        let error = String::from_utf8_lossy(&out.stderr);
+        assert!(!out.status.success());
+        assert!(error.contains("RELAY_APPROVAL needs"), "{error}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}

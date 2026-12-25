@@ -1,5 +1,6 @@
 use crate::common::*;
 use crate::peer::*;
+use crate::relay_approval::{self, Approver};
 use hbb_common::{
     allow_err, bail,
     bytes::{Bytes, BytesMut},
@@ -106,6 +107,10 @@ pub struct RendezvousServer {
     relay_servers0: Arc<RelayServers>,
     rendezvous_servers: Arc<Vec<String>>,
     inner: Arc<Inner>,
+    /// Set when hbbr only accepts the sessions approved here (RELAY_APPROVAL=Y)
+    approver: Option<Arc<Approver>>,
+    /// The relay of the clients when none is configured: they take the port after the one of hbbs
+    default_relay: String,
 }
 
 enum LoopFailure {
@@ -119,6 +124,18 @@ impl RendezvousServer {
     #[tokio::main(flavor = "multi_thread")]
     pub async fn start(port: i32, serial: i32, key: &str, rmem: usize) -> ResultType<()> {
         let (key, sk) = Self::get_server_sk(key);
+        let approver = if relay_approval::enabled() {
+            let Some(sk) = sk.clone().or_else(|| Self::sk_of(&key)) else {
+                bail!("RELAY_APPROVAL needs the private key: no id_ed25519 in the data directory matches the key of -k");
+            };
+            Some(Arc::new(Approver::new(sk)))
+        } else {
+            None
+        };
+        log::info!(
+            "RELAY_APPROVAL={}",
+            if approver.is_some() { "Y" } else { "N" }
+        );
         let nat_port = port - 1;
         let ws_port = port + 2;
         let pm = PeerMap::new().await?;
@@ -164,6 +181,8 @@ impl RendezvousServer {
                 secure_tcp_pk_b,
                 secure_tcp_sk_b,
             }),
+            approver,
+            default_relay: format!("127.0.0.1:{}", port + 1),
         };
         log::info!("mask: {:?}", rs.inner.mask);
         log::info!("local-ip: {:?}", rs.inner.local_ip);
@@ -454,6 +473,7 @@ impl RendezvousServer {
                         self.tcp_punch.lock().await.insert(try_into_v4(addr), sink);
                     }
                     if let Some(peer) = self.pm.get_in_memory(&rf.id).await {
+                        self.approve_relay(&rf.uuid);
                         let mut msg_out = RendezvousMessage::new();
                         rf.socket_addr = AddrMangle::encode(addr).into();
                         msg_out.set_request_relay(rf);
@@ -466,6 +486,11 @@ impl RendezvousServer {
                     let addr_b = AddrMangle::decode(&rr.socket_addr);
                     rr.socket_addr = Default::default();
                     let id = rr.id();
+                    if let Some(approver) = &self.approver {
+                        if !rr.uuid.is_empty() && approver.answers_request(addr_b, id) {
+                            self.approve_relay(&rr.uuid);
+                        }
+                    }
                     if !id.is_empty() {
                         let pk = self.get_pk(&rr.version, id.to_owned()).await;
                         rr.set_pk(pk);
@@ -1073,7 +1098,11 @@ impl RendezvousServer {
         key: &str,
         ws: bool,
     ) -> ResultType<()> {
+        let id = ph.id.clone();
         let (msg, to_addr) = self.handle_punch_hole_request(addr, ph, key, ws).await?;
+        if let (Some(approver), Some(_)) = (&self.approver, &to_addr) {
+            approver.request_forwarded(addr, id);
+        }
         if let Some(addr) = to_addr {
             self.tx.send(Data::Msg(msg.into(), addr))?;
         } else {
@@ -1144,6 +1173,33 @@ impl RendezvousServer {
         }
         let i = ROTATION_RELAY_SERVER.fetch_add(1, Ordering::SeqCst) % self.relay_servers.len();
         self.relay_servers[i].clone()
+    }
+
+    /// Tells the relays to accept the session `uuid`, which is about to be passed on to a client. They come from the
+    /// configuration only, never from a message.
+    fn approve_relay(&self, uuid: &str) {
+        let Some(approver) = &self.approver else {
+            return;
+        };
+        let mut relays: Vec<String> = self
+            .relay_servers0
+            .iter()
+            // given to the clients in place of the relay when the device is in the LAN of --mask
+            .chain(Some(&self.inner.local_ip).filter(|ip| !ip.is_empty()))
+            .map(|x| {
+                if x.contains(':') {
+                    x.clone()
+                } else {
+                    format!("{}:{}", x, config::RELAY_PORT)
+                }
+            })
+            .collect();
+        if self.relay_servers0.is_empty() {
+            relays.push(self.default_relay.clone());
+        }
+        relays.sort();
+        relays.dedup();
+        approver.approve(uuid, relays);
     }
 
     async fn check_cmd(&self, cmd: &str) -> String {
@@ -1492,6 +1548,15 @@ impl RendezvousServer {
             log::info!("Key: {}", key);
         }
         (key, out_sk)
+    }
+
+    /// The private key of `-k <public key>`, if the data directory holds it.
+    fn sk_of(key: &str) -> Option<sign::SecretKey> {
+        if !std::path::Path::new("id_ed25519").exists() {
+            return None;
+        }
+        let (pk, sk) = crate::common::gen_sk(0);
+        sk.filter(|_| pk == key)
     }
 
     #[inline]
