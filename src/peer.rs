@@ -168,6 +168,21 @@ impl PeerMap {
         tmp
     }
 
+    /// The devices that `is_match` accepts, of those in memory.
+    pub(crate) async fn ids_where(&self, is_match: impl Fn(&Peer) -> bool) -> Vec<String> {
+        let peers: Vec<(String, LockPeer)> = {
+            let map = self.map.read().await;
+            map.iter().map(|(k, v)| (k.clone(), v.clone())).collect()
+        };
+        let mut ids = Vec::new();
+        for (id, peer) in peers {
+            if is_match(&*peer.read().await) {
+                ids.push(id);
+            }
+        }
+        ids
+    }
+
     #[inline]
     pub(crate) async fn get_in_memory(&self, id: &str) -> Option<LockPeer> {
         self.map.read().await.get(id).cloned()

@@ -29,6 +29,7 @@ request, and plain HTTP to the API. They exist because each of these failed in p
 | `logged_in_only_answers_when_the_api_server_is_unreachable` | with `--logged-in-only` the client waited forever for an answer |
 | `logged_in_only_checks_tokens_on_the_configured_api_port` | the token check ignored `--api-port` and called port 21114 |
 | `key_exchange_works_with_the_official_client_logic` | a change that breaks the official client's handshake |
+| `the_device_of_a_user_opens_the_online_states_to_its_address`, `a_token_opens_the_online_states_to_the_address_it_comes_from` | with `--online-logged-in-only`, a stranger learns who is online, also after registering a device, or a logged-in user does not |
 | `a_group_is_deleted_only_when_it_has_no_user` | deleting a group answered 200 whatever happened and left its users pointing at a group that no longer exists; it now needs no body, answers 404 / 409 |
 | `a_session_survives_a_restart` | every restart of `hbbs` logged all users out (the sessions were only in memory); also checks `/api/device-group/accessible` and that a logout is final |
 
