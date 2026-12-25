@@ -295,6 +295,16 @@ def web_rules_for(cfg):
         Rule(['flutter/lib/web/bridge.dart'],
              'String mainGetLoginDeviceInfo({dynamic hint}) {\n    throw UnimplementedError();',
              "String mainGetLoginDeviceInfo({dynamic hint}) {\n    return js.context.callMethod('getByName', ['login_device_info']) as String;"),
+        # The bridge has no local cache of the address book and of the groups. Clearing it threw during the log
+        # out, before its "Waiting" dialog was closed. Nothing to save or clear, and the JSON null is read as no cache
+        *(Rule(['flutter/lib/web/bridge.dart'],
+               f'{signature} {{\n    throw UnimplementedError();',
+               f'{signature} {{\n    return Future.value({result});')
+          for cache in ('Ab', 'Group')
+          for signature, result in (
+              (f'Future<void> mainSave{cache}({{required String json, dynamic hint}})', ''),
+              (f'Future<void> mainClear{cache}({{dynamic hint}})', ''),
+              (f'Future<String> mainLoad{cache}({{dynamic hint}})', "'null'"))),
         # Connect at once when the console opened the page with ?id=: the JavaScript above leaves the id in
         # "last_remote_id" and a one-shot flag; the native clients never set it, so this is a no-op for them
         Rule(['flutter/lib/desktop/pages/connection_page.dart'],
