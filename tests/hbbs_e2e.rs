@@ -1388,3 +1388,305 @@ async fn a_group_is_deleted_only_when_it_has_no_user() {
         404
     );
 }
+
+// ---- WebRTC signalling between two clients ----
+
+const WEBRTC_KEY: &str = "sha-256 AB:CD:EF";
+const WEBRTC_DEVICE: &str = "123456789";
+
+fn webrtc_offer() -> String {
+    use base64::Engine;
+    let json = serde_json::json!({
+        "type": "offer",
+        "sdp": format!("v=0\r\na=fingerprint:{WEBRTC_KEY}\r\n"),
+        "ice_policy": "all",
+    });
+    let json = base64::engine::general_purpose::STANDARD.encode(json.to_string());
+    format!("webrtc://{json}")
+}
+
+/// A device registered over UDP. It uses `::1` and the controllers of these tests 127.0.0.1: with one address for both,
+/// hbbs takes them for neighbors and asks for local addresses instead of a punch hole.
+struct UdpDevice(std::net::UdpSocket);
+
+impl UdpDevice {
+    fn register() -> Self {
+        let socket = std::net::UdpSocket::bind(("::1", 0)).unwrap();
+        socket.connect(("::1", RENDEZVOUS_PORT)).unwrap();
+        let device = Self(socket);
+        let mut msg = RendezvousMessage::new();
+        msg.set_register_pk(RegisterPk {
+            id: WEBRTC_DEVICE.into(),
+            uuid: "uuid".into(),
+            pk: "pk".into(),
+            ..Default::default()
+        });
+        device.send(&msg);
+        assert!(matches!(
+            device.next(5_000),
+            Some(rendezvous_message::Union::RegisterPkResponse(_))
+        ));
+        device
+    }
+
+    fn send(&self, msg: &RendezvousMessage) {
+        self.0.send(&msg.write_to_bytes().unwrap()).unwrap();
+    }
+
+    fn next(&self, ms: u64) -> Option<rendezvous_message::Union> {
+        self.0
+            .set_read_timeout(Some(Duration::from_millis(ms)))
+            .unwrap();
+        let mut buf = [0u8; 65_536];
+        let n = self.0.recv(&mut buf).ok()?;
+        RendezvousMessage::parse_from_bytes(&buf[..n])
+            .unwrap()
+            .union
+    }
+
+    fn next_punch_hole(&self) -> PunchHole {
+        match self.next(5_000) {
+            Some(rendezvous_message::Union::PunchHole(ph)) => ph,
+            other => panic!("expected a PunchHole, got {other:?}"),
+        }
+    }
+}
+
+async fn next_message(conn: &mut Stream, ms: u64) -> Option<rendezvous_message::Union> {
+    let bytes = conn.next_timeout(ms).await?.unwrap();
+    RendezvousMessage::parse_from_bytes(&bytes).unwrap().union
+}
+
+async fn request_punch_hole(conn: &mut Stream, key: &str, offer: &str, force_relay: bool) {
+    let mut msg = RendezvousMessage::new();
+    msg.set_punch_hole_request(PunchHoleRequest {
+        id: WEBRTC_DEVICE.into(),
+        licence_key: key.into(),
+        webrtc_sdp_offer: offer.into(),
+        force_relay,
+        ..Default::default()
+    });
+    conn.send(&msg).await.unwrap();
+}
+
+async fn send_candidate(conn: &mut Stream, route: &Bytes, key: &str, candidate: &str) {
+    let mut msg = RendezvousMessage::new();
+    msg.set_ice_candidate(IceCandidate {
+        id: WEBRTC_DEVICE.into(),
+        socket_addr: route.clone(),
+        session_key: key.into(),
+        candidate: candidate.into(),
+        ..Default::default()
+    });
+    conn.send(&msg).await.unwrap();
+}
+
+fn candidate_of(union: Option<rendezvous_message::Union>) -> String {
+    match union {
+        Some(rendezvous_message::Union::IceCandidate(ice)) => {
+            assert_eq!(ice.session_key, WEBRTC_KEY);
+            ice.candidate
+        }
+        other => panic!("expected an IceCandidate, got {other:?}"),
+    }
+}
+
+/// The messages in the order of the 1.5.5 client: the device answers and sends its candidates over TCP connections of
+/// their own, the controller keeps the connection of its request.
+#[hbb_common::tokio::test(crate = "hbb_common::tokio")]
+async fn webrtc_signalling_reaches_both_sides() {
+    let _lock = ONE_SERVER_AT_A_TIME
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let server = Server::start(&["-k", "_"], &[]);
+    let key = server.public_key();
+    let device = UdpDevice::register();
+    for relayed in [false, true] {
+        let mut controller = connect_and_exchange_keys(&key).await.unwrap();
+        request_punch_hole(&mut controller, &key, &webrtc_offer(), relayed).await;
+        let ph = device.next_punch_hole();
+        assert_eq!(ph.webrtc_sdp_offer, webrtc_offer());
+        assert_eq!(ph.force_relay, relayed);
+        let route = ph.socket_addr;
+
+        // the first candidates of the device may come before its answer
+        let mut trickle = connect_and_exchange_keys(&key).await.unwrap();
+        send_candidate(&mut trickle, &route, WEBRTC_KEY, "device 1").await;
+        let next = next_message(&mut controller, 5_000).await;
+        assert_eq!(candidate_of(next), "device 1");
+
+        let mut reply = connect_and_exchange_keys(&key).await.unwrap();
+        let mut msg = RendezvousMessage::new();
+        if relayed {
+            msg.set_relay_response(RelayResponse {
+                socket_addr: route.clone(),
+                uuid: "relay".into(),
+                webrtc_sdp_answer: "webrtc://answer".into(),
+                ..Default::default()
+            });
+        } else {
+            msg.set_punch_hole_sent(PunchHoleSent {
+                socket_addr: route.clone(),
+                id: WEBRTC_DEVICE.into(),
+                webrtc_sdp_answer: "webrtc://answer".into(),
+                ..Default::default()
+            });
+        }
+        reply.send(&msg).await.unwrap();
+        let answer = match next_message(&mut controller, 5_000).await {
+            Some(rendezvous_message::Union::PunchHoleResponse(r)) if !relayed => {
+                r.webrtc_sdp_answer
+            }
+            Some(rendezvous_message::Union::RelayResponse(r)) if relayed => r.webrtc_sdp_answer,
+            other => panic!("unexpected answer {other:?}"),
+        };
+        assert_eq!(answer, "webrtc://answer");
+
+        // and then both ways
+        send_candidate(&mut trickle, &route, WEBRTC_KEY, "device 2").await;
+        let next = next_message(&mut controller, 5_000).await;
+        assert_eq!(candidate_of(next), "device 2");
+        send_candidate(&mut controller, &Bytes::new(), WEBRTC_KEY, "controller").await;
+        assert_eq!(candidate_of(device.next(5_000)), "controller");
+    }
+}
+
+#[hbb_common::tokio::test(crate = "hbb_common::tokio")]
+async fn ice_candidates_are_only_forwarded_within_a_session() {
+    let _lock = ONE_SERVER_AT_A_TIME
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let server = Server::start(&["-k", "_"], &[]);
+    let key = server.public_key();
+    let device = UdpDevice::register();
+    let none = Bytes::new();
+
+    // without a request, and after one that the server refused
+    let mut stranger = connect_and_exchange_keys(&key).await.unwrap();
+    send_candidate(&mut stranger, &none, WEBRTC_KEY, "no request").await;
+    request_punch_hole(&mut stranger, "wrong key", &webrtc_offer(), false).await;
+    assert!(matches!(
+        next_message(&mut stranger, 5_000).await,
+        Some(rendezvous_message::Union::PunchHoleResponse(_))
+    ));
+    send_candidate(&mut stranger, &none, WEBRTC_KEY, "refused").await;
+
+    // an offer that is not one is dropped and the punch goes on, without a session
+    let mut legacy = connect_and_exchange_keys(&key).await.unwrap();
+    request_punch_hole(&mut legacy, &key, "webrtc://?", true).await;
+    let ph = device.next_punch_hole();
+    assert_eq!((ph.webrtc_sdp_offer.as_str(), ph.force_relay), ("", false));
+    send_candidate(&mut legacy, &none, WEBRTC_KEY, "no session").await;
+
+    let mut controller = connect_and_exchange_keys(&key).await.unwrap();
+    request_punch_hole(&mut controller, &key, &webrtc_offer(), false).await;
+    let route = device.next_punch_hole().socket_addr;
+    send_candidate(&mut controller, &none, "sha-256 00", "other key").await;
+    send_candidate(&mut controller, &none, WEBRTC_KEY, &"c".repeat(2_000)).await;
+    send_candidate(&mut stranger, &route, "sha-256 00", "other key").await;
+    send_candidate(&mut stranger, &none, WEBRTC_KEY, "other connection").await;
+    assert!(device.next(1_000).is_none());
+    assert!(controller.next_timeout(1_000).await.is_none());
+
+    // the session ends with the connection of the controller
+    send_candidate(&mut controller, &none, WEBRTC_KEY, "last").await;
+    assert_eq!(candidate_of(device.next(5_000)), "last");
+    drop(controller);
+    hbb_common::sleep(0.5).await;
+    send_candidate(&mut stranger, &route, WEBRTC_KEY, "too late").await;
+    assert!(device.next(500).is_none());
+}
+
+/// A controller over WebSocket behind a proxy: hbbs knows it by the address of the header, without a port.
+fn request_punch_hole_behind_proxy(
+    key: &str,
+    offer: &str,
+) -> tungstenite::WebSocket<tungstenite::stream::MaybeTlsStream<TcpStream>> {
+    use tungstenite::client::IntoClientRequest;
+    let mut request = "ws://127.0.0.1:21118/".into_client_request().unwrap();
+    request
+        .headers_mut()
+        .insert("X-Real-IP", "192.0.2.1".parse().unwrap());
+    let (mut ws, _) = tungstenite::connect(request).unwrap();
+    if let tungstenite::stream::MaybeTlsStream::Plain(s) = ws.get_mut() {
+        s.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+    }
+    let mut msg = RendezvousMessage::new();
+    msg.set_punch_hole_request(PunchHoleRequest {
+        id: WEBRTC_DEVICE.into(),
+        licence_key: key.into(),
+        webrtc_sdp_offer: offer.into(),
+        ..Default::default()
+    });
+    let bytes = msg.write_to_bytes().unwrap();
+    ws.send(tungstenite::Message::Binary(bytes)).unwrap();
+    ws
+}
+
+#[hbb_common::tokio::test(crate = "hbb_common::tokio")]
+async fn a_request_without_an_offer_replaces_a_webrtc_session() {
+    let _lock = ONE_SERVER_AT_A_TIME
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let server = Server::start(&["-k", "_"], &[]);
+    let key = server.public_key();
+    let device = UdpDevice::register();
+    let answer = |ws: &mut tungstenite::WebSocket<_>| match ws.read() {
+        Ok(tungstenite::Message::Binary(bytes)) => {
+            match RendezvousMessage::parse_from_bytes(&bytes).unwrap().union {
+                Some(rendezvous_message::Union::PunchHoleResponse(r)) => r,
+                other => panic!("expected a PunchHoleResponse, got {other:?}"),
+            }
+        }
+        other => panic!("no answer: {other:?}"),
+    };
+    // the older session was answered or not, and its controller is still connected
+    for answered in [true, false] {
+        let mut older = request_punch_hole_behind_proxy(&key, &webrtc_offer());
+        let route = device.next_punch_hole().socket_addr;
+        let mut reply = connect_and_exchange_keys(&key).await.unwrap();
+        let mut msg = RendezvousMessage::new();
+        msg.set_punch_hole_sent(PunchHoleSent {
+            socket_addr: route,
+            id: WEBRTC_DEVICE.into(),
+            relay_server: "relay".into(),
+            ..Default::default()
+        });
+        if answered {
+            reply.send(&msg).await.unwrap();
+            assert_eq!(answer(&mut older).relay_server, "relay");
+        }
+
+        let mut newer = request_punch_hole_behind_proxy(&key, "");
+        assert_eq!(device.next_punch_hole().webrtc_sdp_offer, "");
+        let mut reply = connect_and_exchange_keys(&key).await.unwrap();
+        reply.send(&msg).await.unwrap();
+        assert_eq!(answer(&mut newer).relay_server, "relay");
+    }
+
+    // a refusal arrives too
+    let _older = request_punch_hole_behind_proxy(&key, &webrtc_offer());
+    device.next_punch_hole();
+    let mut refused = request_punch_hole_behind_proxy("wrong key", "");
+    assert_eq!(
+        answer(&mut refused).failure.enum_value(),
+        Ok(punch_hole_response::Failure::LICENSE_MISMATCH)
+    );
+}
+
+#[hbb_common::tokio::test(crate = "hbb_common::tokio")]
+async fn no_offer_is_forwarded_when_the_relay_is_mandatory() {
+    let _lock = ONE_SERVER_AT_A_TIME
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let server = Server::start(&["-k", "_"], &[("ALWAYS_USE_RELAY", "Y")]);
+    let key = server.public_key();
+    let device = UdpDevice::register();
+    let mut controller = connect_and_exchange_keys(&key).await.unwrap();
+    request_punch_hole(&mut controller, &key, &webrtc_offer(), true).await;
+    let ph = device.next_punch_hole();
+    assert_eq!((ph.webrtc_sdp_offer.as_str(), ph.force_relay), ("", false));
+    assert_eq!(ph.nat_type.enum_value(), Ok(NatType::SYMMETRIC));
+    send_candidate(&mut controller, &Bytes::new(), WEBRTC_KEY, "no session").await;
+    assert!(device.next(1_000).is_none());
+}

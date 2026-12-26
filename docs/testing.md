@@ -30,6 +30,10 @@ request, and plain HTTP to the API. They exist because each of these failed in p
 | `logged_in_only_checks_tokens_on_the_configured_api_port` | the token check ignored `--api-port` and called port 21114 |
 | `key_exchange_works_with_the_official_client_logic` | a change that breaks the official client's handshake |
 | `a_group_is_deleted_only_when_it_has_no_user` | deleting a group answered 200 whatever happened and left its users pointing at a group that no longer exists; it now needs no body, answers 404 / 409 |
+| `webrtc_signalling_reaches_both_sides` | hbbs dropped the WebRTC offers, answers and ICE candidates of the clients, which then never connected over WebRTC |
+| `ice_candidates_are_only_forwarded_within_a_session` | ICE candidates forwarded without an accepted request, with another key, or after the controller left |
+| `a_request_without_an_offer_replaces_a_webrtc_session` | behind a proxy, the WebRTC session of an older connection took the answer of a new request from the same address |
+| `no_offer_is_forwarded_when_the_relay_is_mandatory` | WebRTC connecting two clients directly with `ALWAYS_USE_RELAY=Y` |
 | `a_session_survives_a_restart` | every restart of `hbbs` logged all users out (the sessions were only in memory); also checks `/api/device-group/accessible` and that a logout is final |
 
 `hbbs` listens on fixed ports (21115, 21116, 21118), so these tests run one after the other and need the ports free:

@@ -4,4 +4,5 @@ pub mod common;
 mod database;
 mod peer;
 mod version;
+mod webrtc_signal;
 pub mod windows_service;
