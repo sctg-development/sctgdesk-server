@@ -295,17 +295,49 @@ def web_rules_for(cfg):
         Rule(['flutter/lib/web/bridge.dart'],
              'String mainGetLoginDeviceInfo({dynamic hint}) {\n    throw UnimplementedError();',
              "String mainGetLoginDeviceInfo({dynamic hint}) {\n    return js.context.callMethod('getByName', ['login_device_info']) as String;"),
-        # Connect at once when the console opened the page with ?id=: the JavaScript above leaves the id in
-        # "last_remote_id" and a one-shot flag; the native clients never set it, so this is a no-op for them
-        Rule(['flutter/lib/desktop/pages/connection_page.dart'],
+        # Offer to connect when the console opened the page with ?id=: the JavaScript above leaves the id in
+        # "last_remote_id" and a one-shot flag; the native clients never set it, so this is a no-op for them.
+        # It asks first, because any link can carry an id
+        # The home of the web client is the mobile page (WebHomePage), on a computer too
+        Rule(['flutter/lib/mobile/pages/connection_page.dart'],
              "          setState(() {\n            _idController.id = lastRemoteId;\n          });\n        }\n      }();",
              "          setState(() {\n            _idController.id = lastRemoteId;\n          });\n        }\n"
-             "        if (await bind.mainGetOption(key: 'launch-connect') == 'Y') {\n"
+             "        if (isWeb && await bind.mainGetOption(key: 'launch-connect') == 'Y') {\n"
              "          await bind.mainSetOption(key: 'launch-connect', value: '');\n"
              "          WidgetsBinding.instance.addPostFrameCallback((_) {\n"
-             "            if (mounted) onConnect();\n"
+             "            if (mounted) confirmLaunch(lastRemoteId);\n"
              "          });\n"
              "        }\n      }();"),
+        Rule(['flutter/lib/mobile/pages/connection_page.dart'],
+             "    connect(context, id);\n"
+             "  }\n"
+             "\n"
+             "  /// UI for software update.\n",
+             "    connect(context, id);\n"
+             "  }\n"
+             "\n"
+             "  /// The page was opened with an id. Any link can do that, so nothing connects before the user agrees.\n"
+             "  void confirmLaunch(String id) {\n"
+             "    gFFI.dialogManager.show((setState, close, context) {\n"
+             "      submit() {\n"
+             "        close();\n"
+             "        connect(this.context, id);\n"
+             "      }\n"
+             "\n"
+             "      return CustomAlertDialog(\n"
+             "        title: Text(translate('Connect')),\n"
+             "        content: Text(formatID(id), style: const TextStyle(fontSize: 20)),\n"
+             "        actions: [\n"
+             "          dialogButton('Cancel', onPressed: close, isOutline: true),\n"
+             "          dialogButton('Connect', onPressed: submit),\n"
+             "        ],\n"
+             "        onSubmit: submit,\n"
+             "        onCancel: close,\n"
+             "      );\n"
+             "    });\n"
+             "  }\n"
+             "\n"
+             "  /// UI for software update.\n"),
         # The landing page asks our API server for the download links
         Rule(['flutter/web/client.html'], '__API_SERVER__', api),
         Rule(['flutter/lib/**/*.dart'], 'RustDesk', app),
