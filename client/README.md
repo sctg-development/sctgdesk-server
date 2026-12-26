@@ -67,8 +67,8 @@ client of 1.2.5 reads none of this, so `branding.py --web` adds `consumeLaunchPa
 Flutter app starts it stores the token and user as the local options the login dialog would have written, keeps the
 id in `last_remote_id`, sets a one-shot `launch-connect` flag and removes the id and the fragment from the address
 bar. An addition to the mobile `connection_page.dart`, the page the web client shows (also a branding rule), makes the
-page connect when the flag is set. The native clients never set it. The server only hands `WEB_CLIENT_URL` to the
-console when it is a valid `http(s)` URL.
+page ask whether to connect to that id when the flag is set. The native clients never set it. The server only hands
+`WEB_CLIENT_URL` to the console when it is a valid `http(s)` URL.
 
 ## Known gaps
 
