@@ -1168,6 +1168,76 @@ fn hbbr_answers_its_probes() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// Both ends of a session often reach hbbr at the same moment. Each round is one session, over its WebSocket port: over
+/// TCP, hbbr takes 127.0.0.1 for its administrator.
+#[test]
+fn hbbr_pairs_two_ends_that_arrive_together() {
+    const ROUNDS: usize = 1_000;
+    let _lock = ONE_SERVER_AT_A_TIME
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    // the port and the second next one, for the WebSockets, have to be free
+    let port = loop {
+        let first = TcpListener::bind(("0.0.0.0", 0)).unwrap();
+        let port = first.local_addr().unwrap().port();
+        if port < 65_000 && TcpListener::bind(("0.0.0.0", port + 2)).is_ok() {
+            break port;
+        }
+    };
+    let dir = std::env::temp_dir().join(format!("hbbr-pairs-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut child = Command::new(env!("CARGO_BIN_EXE_hbbr"))
+        .arg(format!("--port={port}"))
+        .current_dir(&dir)
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let start = Instant::now();
+    while TcpStream::connect(("127.0.0.1", port + 2)).is_err() {
+        assert!(start.elapsed() < STARTUP_TIMEOUT, "hbbr did not start");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+
+    let connect = || {
+        let stream = TcpStream::connect(("127.0.0.1", port + 2)).unwrap();
+        stream.set_nodelay(true).unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        let url = format!("ws://127.0.0.1:{}/", port + 2);
+        tungstenite::client(url, stream).unwrap().0
+    };
+    let together = std::sync::Barrier::new(2);
+    // the first session whose ends did not hear from each other
+    let lost = (0..ROUNDS).find(|round| {
+        let mut msg = RendezvousMessage::new();
+        msg.set_request_relay(RequestRelay {
+            uuid: format!("session {round}"),
+            ..Default::default()
+        });
+        let request = msg.write_to_bytes().unwrap();
+        let hears_the_other = |ws: &mut tungstenite::WebSocket<TcpStream>| {
+            let request = tungstenite::Message::Binary(request.clone());
+            let hello = tungstenite::Message::Binary(b"hello".to_vec());
+            together.wait();
+            ws.send(request).is_ok()
+                && ws.send(hello.clone()).is_ok()
+                && ws.read().is_ok_and(|m| m == hello)
+        };
+        let (mut a, mut b) = (connect(), connect());
+        let paired = std::thread::scope(|s| {
+            let other = s.spawn(|| hears_the_other(&mut b));
+            hears_the_other(&mut a) & other.join().unwrap()
+        });
+        !paired
+    });
+    let _ = child.kill();
+    let _ = child.wait();
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(lost, None);
+}
+
 // ---- the backup downloaded by an administrator (--allow-remote-backup) ----
 
 #[hbb_common::tokio::test(crate = "hbb_common::tokio")]
