@@ -452,7 +452,7 @@ impl RendezvousServer {
                 Some(rendezvous_message::Union::PunchHoleRequest(ph)) => {
                     // there maybe several attempt, so sink can be none
                     if let Some(sink) = sink.take() {
-                        self.tcp_punch.lock().await.insert(try_into_v4(addr), sink);
+                        self.keep_controller(addr, sink).await;
                     }
                     allow_err!(self.handle_tcp_punch_hole_request(addr, ph, key, ws).await);
                     return true;
@@ -460,7 +460,7 @@ impl RendezvousServer {
                 Some(rendezvous_message::Union::RequestRelay(mut rf)) => {
                     // there maybe several attempt, so sink can be none
                     if let Some(sink) = sink.take() {
-                        self.tcp_punch.lock().await.insert(try_into_v4(addr), sink);
+                        self.keep_controller(addr, sink).await;
                     }
                     if let Some(peer) = self.pm.get_in_memory(&rf.id).await {
                         let mut msg_out = RendezvousMessage::new();
@@ -994,7 +994,12 @@ impl RendezvousServer {
                     peer_addr,
                     addr
                 );
-                let webrtc_sdp_offer = self.open_webrtc_route(addr, &id, ph.webrtc_sdp_offer).await;
+                // WebRTC could connect the two sides directly
+                let webrtc_sdp_offer = if ALWAYS_USE_RELAY.load(Ordering::SeqCst) {
+                    String::new()
+                } else {
+                    self.open_webrtc_route(addr, &id, ph.webrtc_sdp_offer).await
+                };
                 msg_out.set_punch_hole(PunchHole {
                     socket_addr,
                     nat_type: ph.nat_type,
@@ -1054,6 +1059,14 @@ impl RendezvousServer {
         tokio::spawn(async move {
             Self::send_to_sink(&mut tcp, msg).await;
         });
+    }
+
+    /// Keeps the connection of a controller for the answer. Behind a proxy an older connection may have the same
+    /// address: its WebRTC session ends here, or it would take the answers of this one.
+    async fn keep_controller(&self, addr: SocketAddr, sink: Sink) {
+        let addr = try_into_v4(addr);
+        self.webrtc.lock().await.remove(&addr);
+        self.tcp_punch.lock().await.insert(addr, sink);
     }
 
     /// Keeps the connection of a controller for the ICE candidates of the device, and returns the offer to forward:

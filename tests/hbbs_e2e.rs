@@ -1596,3 +1596,97 @@ async fn ice_candidates_are_only_forwarded_within_a_session() {
     send_candidate(&mut stranger, &route, WEBRTC_KEY, "too late").await;
     assert!(device.next(500).is_none());
 }
+
+/// A controller over WebSocket behind a proxy: hbbs knows it by the address of the header, without a port.
+fn request_punch_hole_behind_proxy(
+    key: &str,
+    offer: &str,
+) -> tungstenite::WebSocket<tungstenite::stream::MaybeTlsStream<TcpStream>> {
+    use tungstenite::client::IntoClientRequest;
+    let mut request = "ws://127.0.0.1:21118/".into_client_request().unwrap();
+    request
+        .headers_mut()
+        .insert("X-Real-IP", "192.0.2.1".parse().unwrap());
+    let (mut ws, _) = tungstenite::connect(request).unwrap();
+    if let tungstenite::stream::MaybeTlsStream::Plain(s) = ws.get_mut() {
+        s.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+    }
+    let mut msg = RendezvousMessage::new();
+    msg.set_punch_hole_request(PunchHoleRequest {
+        id: WEBRTC_DEVICE.into(),
+        licence_key: key.into(),
+        webrtc_sdp_offer: offer.into(),
+        ..Default::default()
+    });
+    let bytes = msg.write_to_bytes().unwrap();
+    ws.send(tungstenite::Message::Binary(bytes)).unwrap();
+    ws
+}
+
+#[hbb_common::tokio::test(crate = "hbb_common::tokio")]
+async fn a_request_without_an_offer_replaces_a_webrtc_session() {
+    let _lock = ONE_SERVER_AT_A_TIME
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let server = Server::start(&["-k", "_"], &[]);
+    let key = server.public_key();
+    let device = UdpDevice::register();
+    let answer = |ws: &mut tungstenite::WebSocket<_>| match ws.read() {
+        Ok(tungstenite::Message::Binary(bytes)) => {
+            match RendezvousMessage::parse_from_bytes(&bytes).unwrap().union {
+                Some(rendezvous_message::Union::PunchHoleResponse(r)) => r,
+                other => panic!("expected a PunchHoleResponse, got {other:?}"),
+            }
+        }
+        other => panic!("no answer: {other:?}"),
+    };
+    // the older session was answered or not, and its controller is still connected
+    for answered in [true, false] {
+        let mut older = request_punch_hole_behind_proxy(&key, &webrtc_offer());
+        let route = device.next_punch_hole().socket_addr;
+        let mut reply = connect_and_exchange_keys(&key).await.unwrap();
+        let mut msg = RendezvousMessage::new();
+        msg.set_punch_hole_sent(PunchHoleSent {
+            socket_addr: route,
+            id: WEBRTC_DEVICE.into(),
+            relay_server: "relay".into(),
+            ..Default::default()
+        });
+        if answered {
+            reply.send(&msg).await.unwrap();
+            assert_eq!(answer(&mut older).relay_server, "relay");
+        }
+
+        let mut newer = request_punch_hole_behind_proxy(&key, "");
+        assert_eq!(device.next_punch_hole().webrtc_sdp_offer, "");
+        let mut reply = connect_and_exchange_keys(&key).await.unwrap();
+        reply.send(&msg).await.unwrap();
+        assert_eq!(answer(&mut newer).relay_server, "relay");
+    }
+
+    // a refusal arrives too
+    let _older = request_punch_hole_behind_proxy(&key, &webrtc_offer());
+    device.next_punch_hole();
+    let mut refused = request_punch_hole_behind_proxy("wrong key", "");
+    assert_eq!(
+        answer(&mut refused).failure.enum_value(),
+        Ok(punch_hole_response::Failure::LICENSE_MISMATCH)
+    );
+}
+
+#[hbb_common::tokio::test(crate = "hbb_common::tokio")]
+async fn no_offer_is_forwarded_when_the_relay_is_mandatory() {
+    let _lock = ONE_SERVER_AT_A_TIME
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let server = Server::start(&["-k", "_"], &[("ALWAYS_USE_RELAY", "Y")]);
+    let key = server.public_key();
+    let device = UdpDevice::register();
+    let mut controller = connect_and_exchange_keys(&key).await.unwrap();
+    request_punch_hole(&mut controller, &key, &webrtc_offer(), true).await;
+    let ph = device.next_punch_hole();
+    assert_eq!((ph.webrtc_sdp_offer.as_str(), ph.force_relay), ("", false));
+    assert_eq!(ph.nat_type.enum_value(), Ok(NatType::SYMMETRIC));
+    send_candidate(&mut controller, &Bytes::new(), WEBRTC_KEY, "no session").await;
+    assert!(device.next(1_000).is_none());
+}
