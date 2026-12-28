@@ -26,8 +26,8 @@ use sqlx::Row;
 use utils::{UserProfile, UserProfileUpdate};
 
 /// The languages of the console.
-pub const LANGUAGES: [&str; 7] = [
-    "en-US", "fr-FR", "de-DE", "es-ES", "pt-PT", "it-IT", "zh-CN",
+pub const LANGUAGES: [&str; 8] = [
+    "en-US", "fr-FR", "de-DE", "es-ES", "pt-PT", "it-IT", "zh-CN", "ru-RU",
 ];
 /// The biggest avatar kept, once decoded. The console shrinks pictures before sending them.
 pub const MAX_AVATAR_BYTES: usize = 256 * 1024;
@@ -324,6 +324,18 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(p.language.as_deref(), Some("zh-CN"));
+        // The Russian console locale is a valid profile language.
+        let p = state
+            .user_profile_update(
+                &id,
+                UserProfileUpdate {
+                    avatar: None,
+                    language: Some("ru-RU".into()),
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(p.language.as_deref(), Some("ru-RU"));
         // an absent field is kept
         let p = state
             .user_profile_update(

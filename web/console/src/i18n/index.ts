@@ -21,6 +21,7 @@ import esES from './locales/es-ES'
 import ptPT from './locales/pt-PT'
 import itIT from './locales/it-IT'
 import zhCN from './locales/zh-CN'
+import ruRU from './locales/ru-RU'
 
 /** A tree of messages: leaves are strings, `{name}` placeholders are replaced by `t()`. */
 export type Messages = { [key: string]: string | Messages }
@@ -34,6 +35,7 @@ export const LOCALES = [
   { code: 'pt-PT', label: 'Português' },
   { code: 'it-IT', label: 'Italiano' },
   { code: 'zh-CN', label: '简体中文' },
+  { code: 'ru-RU', label: 'Русский' },
 ] as const
 
 export type LocaleCode = (typeof LOCALES)[number]['code']
@@ -46,6 +48,7 @@ const MESSAGES: Record<LocaleCode, Messages> = {
   'pt-PT': ptPT,
   'it-IT': itIT,
   'zh-CN': zhCN,
+  'ru-RU': ruRU,
 }
 
 const STORAGE_KEY = 'sctgdesk.locale'
