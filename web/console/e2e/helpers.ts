@@ -111,8 +111,9 @@ export class Api {
 /**
  * Logs in through the login form. With E2E_LOCAL_DIST=1 the console is served from `dist/` instead of the server,
  * so an unreleased change can be tested against the real API.
+ * Signs in the administrator of the environment, unless another account is given.
  */
-export async function login(page: Page): Promise<void> {
+export async function login(page: Page, name = process.env.TEST_USER!, password = process.env.TEST_USER_PASSWORD!): Promise<void> {
   if (process.env.E2E_LOCAL_DIST) {
     const dist = resolve(import.meta.dirname, '../dist');
     await page.route(/\/ui(\/.*)?$/, async (route) => {
@@ -124,8 +125,8 @@ export async function login(page: Page): Promise<void> {
     });
   }
   await page.goto('/ui/login');
-  await page.fill('#email', process.env.TEST_USER!);
-  await page.fill('#password', process.env.TEST_USER_PASSWORD!);
+  await page.fill('#email', name);
+  await page.fill('#password', password);
   await page.click('button[type=submit]');
   await page.waitForURL('**/ui/index');
 }

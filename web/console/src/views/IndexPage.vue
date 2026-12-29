@@ -55,11 +55,12 @@ This website use:
                   enter-from-class="transform opacity-0 scale-95" enter-to-class="transform opacity-100 scale-100"
                   leave-active-class="transition ease-in duration-75" leave-from-class="transform opacity-100 scale-100"
                   leave-to-class="transform opacity-0 scale-95">
+                  <!-- As wide as its longest entry, up to a limit: the first one is a name and an e-mail address -->
                   <MenuItems
-                    class="absolute right-0 z-10 mt-2 w-48 origin-top-right rounded-md bg-white py-1 shadow-lg ring-1 ring-black ring-opacity-5 focus:outline-none">
+                    class="absolute right-0 z-10 mt-2 w-max min-w-48 max-w-xs origin-top-right rounded-md bg-white py-1 shadow-lg ring-1 ring-black ring-opacity-5 focus:outline-none">
                     <MenuItem v-for="item in userNavigation" :key="item.key" v-slot="{ active }">
-                    <a :href="item.href" @click.prevent="item.action"
-                      :class="[active ? 'bg-gray-100' : '', 'block px-4 py-2 text-sm text-gray-700']">{{ item.label }}</a>
+                    <a :href="item.href" :title="item.label" @click.prevent="item.action"
+                      :class="[active ? 'bg-gray-100' : '', 'block truncate px-4 py-2 text-sm text-gray-700']">{{ item.label }}</a>
                     </MenuItem>
                   </MenuItems>
                 </transition>

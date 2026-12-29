@@ -48,7 +48,8 @@ change in `rendezvous_server.rs`.
 `web/console/e2e/` holds Playwright tests that drive the console in a real browser against a real server: Cancel,
 Escape and click outside on every user and group dialog, moving a user between groups (checked through the API, not
 only on screen, and with each network answer delayed in turn to catch ordering bugs), deleting groups, and the sign-in
-session (survives a reload, ends on sign out or on an invalid token, no uncaught JavaScript error).
+session (survives a reload, ends on sign out or on an invalid token, no uncaught JavaScript error), and the dashboard
+and user menu of an account that is not an administrator (no empty charts, a long name stays inside the menu).
 
 ```
 cd web/console
