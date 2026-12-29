@@ -693,6 +693,8 @@ pub struct PeersResponse {
 pub struct PeersCountResponse {
     pub total: u32,
 }
+/// What `GET /api/peers` shows of the stored [`SystemInfo`]. The uuid is left out on purpose: the server accepts it as
+/// proof of being the device, so no user may read it.
 #[derive(Serialize, Deserialize, Clone, JsonSchema, Debug, Default)]
 pub struct PeerInfo {
     pub cpu: Option<String>,
@@ -701,7 +703,6 @@ pub struct PeerInfo {
     pub memory: Option<String>,
     pub os: Option<String>,
     pub username: Option<String>,
-    pub uuid: Option<String>,
     pub version: Option<String>,
     pub ip: Option<String>,
     /// Same value as `hostname`, under the name the RustDesk client reads in its Groups tab.

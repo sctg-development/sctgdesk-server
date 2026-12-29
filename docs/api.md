@@ -43,7 +43,7 @@ lists are the two ends of the same links: a group always reaches itself. Users t
 |---|---|
 | `GET /api/users` | the users of their group and of the groups their group may connect to |
 | `GET /api/device-group/accessible` | those groups |
-| `GET /api/peers` | the devices of those users: a device belongs to the user who last logged in on it |
+| `GET /api/peers` | the devices of those users: a device belongs to the user who last logged in on it; its uuid is never returned, not even to an administrator |
 
 Each device of `GET /api/peers` carries what the clients use to fill their "accessible devices" tab: the owner
 (`user`, `user_name`), the group of the owner (`device_group_name`), a `note`, and in `info` the machine name, both as

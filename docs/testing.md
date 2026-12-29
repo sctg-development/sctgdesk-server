@@ -31,6 +31,7 @@ request, and plain HTTP to the API. They exist because each of these failed in p
 | `logged_in_only_also_covers_relay_requests` | `--logged-in-only` checked connection requests but not relay requests |
 | `key_exchange_works_with_the_official_client_logic` | a change that breaks the official client's handshake |
 | `a_group_is_deleted_only_when_it_has_no_user` | deleting a group answered 200 whatever happened and left its users pointing at a group that no longer exists; it now needs no body, answers 404 / 409 |
+| `the_uuid_of_a_device_is_not_given_to_any_user` | `GET /api/peers` gave the uuid of a device to every user who could see it, and the server accepts it as proof of being the device |
 | `a_session_survives_a_restart` | every restart of `hbbs` logged all users out (the sessions were only in memory); also checks `/api/device-group/accessible` and that a logout is final |
 
 `hbbs` listens on fixed ports (21115, 21116, 21118), so these tests run one after the other and need the ports free:

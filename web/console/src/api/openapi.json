@@ -2737,10 +2737,6 @@
             "type": "string",
             "nullable": true
           },
-          "uuid": {
-            "type": "string",
-            "nullable": true
-          },
           "version": {
             "type": "string",
             "nullable": true
