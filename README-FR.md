@@ -241,6 +241,7 @@ Public :**Modifiez-le dès la première connexion**.
 | LOG_FORMAT | HBBS, HBBR |**« JSON »**: un objet JSON par ligne logarithme (`time`,`level`,`target`,`file`,`line`,`msg`); par défaut : texte |
 | RUST_LOG | tous | définir le niveau de débogage (error|warn|info|debug|trace) |
 | ROCKET_SECRET_KEY | hbbs | clé qui signe les cookies du serveur API (base64, 64 octets). Par défaut : généré au premier démarrage dans`secret_key.txt`à côté de la base de données |
+| TRUSTED_PROXIES | hbbs, hbbr | adresses ou réseaux (séparés par une virgule) des proxies inverses dont`X-Real-IP`et`X-Forwarded-For`sont supposés sur les ports WebSocket ; par défaut : aucun, voir[le guide de déploiement](docs/deployment.md#the-address-of-the-clients-behind-a-proxy)|
 | S3CONFIG_FILE | hbbs | chemin du fichier de mise à jour logicielle (`s3config.toml`) |
 | SINGLE_BANDWIDTH | hbbr | bande passante maximale pour une seule connexion (en Mb/s) |
 | TOTAL_BANDWIDTH | hbbr | bande passante totale maximale (en Mb/s) |
