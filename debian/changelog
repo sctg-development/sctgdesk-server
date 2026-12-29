@@ -1,3 +1,10 @@
+rustdesk-server (1.1.16-sctg.18) UNRELEASED; urgency=high
+
+  * security (GHSA-rhg3-qx3m-8746): passwords, tokens, sign-in codes, uuids of devices and address books were written in the logs, some of them at the default level. Restrict or delete the old logs. Thanks to @noakky for the report.
+  * security (GHSA-prw8-xgrw-p73q): the example s3config.toml held a real secret key, now revoked. The examples hold placeholders, and hbbs refuses them and the old key. Thanks to Ben Quinn for the report.
+  * security: hbbs and hbbr read X-Real-IP and X-Forwarded-For only from the proxies listed in the new setting TRUSTED_PROXIES, which is empty by default. A client could choose its address with them.
+  * api: the system information and heartbeat reports need the id and the uuid of the device to match, so the former id of a machine no longer shows as online.
+
 rustdesk-server (1.1.16-sctg.17) UNRELEASED; urgency=high
 
   * security (GHSA-2jw6-3xwv-vw3h): a user that was disabled, demoted or deleted kept its access until hbbs was restarted, and a promoted one did not get its new rights. The rights are now read at each request. A deleted default administrator no longer comes back at the next start with its public password. Thanks to @jamesweech for the report and the fix.
