@@ -124,6 +124,7 @@ async fn options(_path: PathBuf) -> Result<(), std::io::Error> {
 
 pub async fn build_rocket(figment: Figment) -> Rocket<Build> {
     let state = ApiState::new_with_db("db_v2.sqlite3").await;
+    s3software::warn_if_published_secret();
 
     let rocket = rocket::custom(figment)
         .attach(CORS)
@@ -2804,11 +2805,11 @@ async fn device_group_accessible(
 /// <pre>
 /// [s3config]<br>
 /// Page = "https://github.com/rustdesk/rustdesk/releases/latest"<br>
-/// Endpoint = "https://compat.objectstorage.eu-london-1.oraclecloud.com"<br>
-/// Region = "eu-london-1"<br>
-/// AccessKey = "c324ead11faa0d87337c07ddc4a1129fab76188d"<br>
-/// SecretKey = "GJurV55f/LD36kjZFpchZMj/uvgTqxHyFkBchUUa8KA="<br>
-/// Bucket = "aezoz24elapn"<br>
+/// Endpoint = "https://s3.example.org"<br>
+/// Region = "us-east-1"<br>
+/// AccessKey = "your_access_key"<br>
+/// SecretKey = "your_secret_key"<br>
+/// Bucket = "your_bucket"<br>
 /// Windows64Key = "master/sctgdesk-releases/sctgdesk-1.2.4-x86_64.exe"<br>
 /// Windows32Key = "master/sctgdesk-releases/sctgdesk-1.2.4-i686.exe"<br>
 /// OSXKey = "master/sctgdesk-releases/sctgdesk-1.2.4.dmg"<br>

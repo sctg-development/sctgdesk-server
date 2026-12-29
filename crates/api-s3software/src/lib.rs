@@ -32,6 +32,7 @@ use aws_sdk_s3::{
 use aws_smithy_http_client::{tls, Builder as HttpClientBuilder};
 use regex::Regex;
 use serde::Deserialize;
+use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::error::Error;
 use std::fs;
@@ -40,7 +41,8 @@ use std::time::{Duration, Instant};
 
 #[derive(Deserialize, Debug, Clone)]
 pub struct S3Config {
-    #[serde(rename = "Page")]
+    /// May be missing: the Debian package wrote the file without it up to 1.1.16-sctg.17.
+    #[serde(rename = "Page", default)]
     pub page: String,
     #[serde(rename = "Endpoint")]
     pub endpoint: String,
@@ -115,6 +117,60 @@ pub async fn get_signed_release_url(
     get_object(&client, &bucket, &object, expires_in).await
 }
 
+/// SHA-256 of the secret key that the example `s3config.toml` held up to 1.1.16-sctg.17. It was a real one, so it is
+/// revoked, but the installations that kept the example still have it. Only its hash is here: the value must not come
+/// back in the repository.
+const PUBLISHED_SECRET_SHA256: &str =
+    "4ce5e5ba18ed157604fe45855fe338c87299f394fe82aa7d41457b626719b57a";
+
+/// Whether the file still holds the secret key published with the project.
+fn is_published_secret(config: &S3Config) -> bool {
+    let digest = Sha256::digest(config.secret_key.trim().as_bytes());
+    format!("{digest:x}") == PUBLISHED_SECRET_SHA256
+}
+
+/// What is said about the published secret key, in the log and in the settings page of the console.
+const PUBLISHED_SECRET: &str =
+    "`SecretKey` is the one published with this project up to 1.1.16-sctg.17: it is revoked, use your own";
+
+/// Why the credentials of the file cannot be used, `None` when nothing is wrong at first sight.
+///
+/// Without this check `hbbs` signs links with the example values: the user gets an error page of the storage, and the
+/// administrator no explanation.
+fn credentials_problem(config: &S3Config) -> Option<String> {
+    if is_published_secret(config) {
+        return Some(PUBLISHED_SECRET.into());
+    }
+    for (name, value) in [
+        ("AccessKey", &config.access_key),
+        ("SecretKey", &config.secret_key),
+    ] {
+        if value.trim().is_empty() {
+            return Some(format!(
+                "`{name}` is empty: the download links cannot be signed"
+            ));
+        }
+        if value.starts_with("your_") {
+            return Some(format!("`{name}` still looks like a placeholder"));
+        }
+    }
+    None
+}
+
+/// Says in the log, once at the start, that the file still holds the published secret key.
+///
+/// The other problems are not reported here: most servers do not distribute a client and keep the example. A missing
+/// file is not created either, unlike in [`get_s3_config_file`].
+pub fn warn_if_published_secret() {
+    let path = std::env::var("S3CONFIG_FILE").unwrap_or_else(|_| "s3config.toml".to_string());
+    let config = fs::read_to_string(&path)
+        .ok()
+        .and_then(|text| toml::from_str::<Config>(&text).ok());
+    if config.is_some_and(|c| is_published_secret(&c.s3config)) {
+        log::warn!("{path}: {PUBLISHED_SECRET}");
+    }
+}
+
 /// Template shown by the console when the S3 config file does not exist yet.
 pub const CONFIG_TEMPLATE: &str = include_str!("../../api-server/s3config.toml");
 
@@ -159,14 +215,8 @@ pub fn validate_config_toml(content: &str) -> (Vec<String>, Vec<String>) {
             errors.push(format!("`{name}` must not be empty."));
         }
     }
-    for (name, value) in [("AccessKey", &s.access_key), ("SecretKey", &s.secret_key)] {
-        if value.trim().is_empty() {
-            warnings.push(format!(
-                "`{name}` is empty: the download links cannot be signed."
-            ));
-        } else if value.starts_with("your_") {
-            warnings.push(format!("`{name}` still looks like a placeholder."));
-        }
+    if let Some(problem) = credentials_problem(s) {
+        warnings.push(format!("{problem}."));
     }
     (errors, warnings)
 }
@@ -461,19 +511,105 @@ mod tests {
         assert!(e.is_empty(), "{e:?}");
         let (e, _) = validate_config_toml("[s3config]\nPage = \"x\"");
         assert!(e[0].starts_with("Syntax error"));
-        let bad = CONFIG_TEMPLATE.replace(
-            "https://compat.objectstorage",
-            "nope://compat.objectstorage",
-        );
+        let bad = CONFIG_TEMPLATE.replace("https://s3.example.org", "nope://s3.example.org");
         let (e, _) = validate_config_toml(&bad);
         assert_eq!(e.len(), 1, "{e:?}");
-        let empty_key = CONFIG_TEMPLATE.replace(
-            "AccessKey = \"c324ead11faa0d87337c07ddc4a1129fab76188d\"",
-            "AccessKey = \"\"",
-        );
+        let empty_key = CONFIG_TEMPLATE.replace("\"your_access_key\"", "\"\"");
         let (e, w) = validate_config_toml(&empty_key);
         assert!(e.is_empty());
         assert_eq!(w.len(), 1);
+    }
+
+    fn config_with(access_key: &str, secret_key: &str) -> Config {
+        let text = CONFIG_TEMPLATE
+            .replace("your_access_key", access_key)
+            .replace("your_secret_key", secret_key);
+        toml::from_str(&text).unwrap()
+    }
+
+    #[test]
+    fn example_and_empty_credentials_are_not_usable() {
+        for (access, secret) in [
+            ("your_access_key", "your_secret_key"),
+            ("a-real-one", "your_secret_key"),
+            ("", "a-real-one"),
+            ("a-real-one", " "),
+        ] {
+            let config = config_with(access, secret);
+            assert!(
+                credentials_problem(&config.s3config).is_some(),
+                "{access:?} {secret:?}"
+            );
+        }
+        let config = config_with("a-real-one", "another-real-one");
+        assert_eq!(credentials_problem(&config.s3config), None);
+    }
+
+    #[cfg(feature = "aws")]
+    /// Signing succeeds with any value: without the check the user would get a link that the storage refuses.
+    #[tokio::test]
+    async fn no_link_is_signed_with_the_example_credentials() {
+        let config = config_with("your_access_key", "your_secret_key");
+        let error = get_latest_signed_release_url(config, "master/client-1.0.0.exe")
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains("placeholder"), "{error}");
+    }
+
+    /// The Debian package wrote the file without `Page`: it must be readable, with the rest of its values.
+    #[test]
+    fn a_file_without_page_is_read() {
+        let text: String = CONFIG_TEMPLATE
+            .lines()
+            .filter(|l| !l.starts_with("Page"))
+            .map(|l| format!("{l}\n"))
+            .collect();
+        let config: Config = toml::from_str(&text).unwrap();
+        assert_eq!(config.s3config.page, "");
+        assert!(validate_config_toml(&text).0.is_empty());
+    }
+
+    /// A real key was committed as an example and stayed public for two years. Every `AccessKey` and `SecretKey`
+    /// written in the repository must be a placeholder, in the generated API files and the packages too.
+    #[test]
+    fn no_real_credentials_in_the_repository() {
+        const SKIPPED: &[&str] = &["target", "node_modules", "dist", "libs", "client", ".git"];
+        const CHECKED: &[&str] = &[
+            "toml", "rs", "json", "ts", "md", "yml", "yaml", "sh", "postinst",
+        ];
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        // written by the live tests, ignored by git: a developer may put a real key there
+        let local = root.join("crates/api-s3software/s3config.toml");
+        // the quotes are escaped in the JSON files
+        let value = Regex::new(r#"(?:AccessKey|SecretKey)\s*=\s*\\*"([^"\\]*)"#).unwrap();
+        let (mut dirs, mut seen, mut bad) = (vec![root.clone()], 0, Vec::new());
+        while let Some(dir) = dirs.pop() {
+            for entry in fs::read_dir(dir).unwrap().flatten() {
+                let (path, kind) = (entry.path(), entry.file_type().unwrap());
+                let name = entry.file_name().to_string_lossy().into_owned();
+                if kind.is_dir() {
+                    if !SKIPPED.contains(&name.as_str()) {
+                        dirs.push(path);
+                    }
+                    continue;
+                }
+                let extension = name.rsplit('.').next().unwrap_or_default();
+                if !kind.is_file() || !CHECKED.contains(&extension) || path == local {
+                    continue;
+                }
+                let text = String::from_utf8_lossy(&fs::read(&path).unwrap()).into_owned();
+                for found in value.captures_iter(&text) {
+                    seen += 1;
+                    if !found[1].is_empty() && !found[1].starts_with("your_") {
+                        // the value is not printed: the log of the CI is public
+                        bad.push(path.display().to_string());
+                    }
+                }
+            }
+        }
+        assert!(bad.is_empty(), "credentials in {bad:?}");
+        // two templates, the Debian package and the API files: fewer means that the search is broken
+        assert!(seen >= 10, "only {seen} values found");
     }
     #[cfg(feature = "aws")]
     use reqwest::StatusCode;
@@ -646,6 +782,9 @@ fn listing_target(config: &S3Config, prefix: &str) -> Result<ListingTarget, BoxE
 #[cfg(feature = "aws")]
 /// All the keys of the bucket that start with `prefix`, in the form used by `s3config.toml`.
 async fn list_keys(config: &S3Config, prefix: &str) -> Result<Vec<String>, BoxError> {
+    if let Some(problem) = credentials_problem(config) {
+        return Err(problem.into());
+    }
     let target = listing_target(config, prefix)?;
     let credentials = Credentials::new(
         &config.access_key,
@@ -729,6 +868,10 @@ pub async fn get_latest_signed_release_url(
     config: Config,
     template: &str,
 ) -> Result<String, BoxError> {
+    // checked first: signing works with any value, only the storage would refuse the link
+    if let Some(problem) = credentials_problem(&config.s3config) {
+        return Err(problem.into());
+    }
     let resolved = resolve_key(&config, template).await?;
     get_signed_release_url_with_config(config, &resolved.key)
         .await
@@ -762,8 +905,12 @@ pub async fn extract_version() -> Result<String, Box<dyn std::error::Error>> {
     Err("No version found".into())
 }
 
+/// The download page of the file (`Page`), an error when it has none.
 pub async fn get_software_download_page() -> Result<String, Box<dyn std::error::Error>> {
     let config = get_s3_config_file().await?;
+    if config.s3config.page.trim().is_empty() {
+        return Err("no `Page` in the S3 configuration".into());
+    }
     Ok(config.s3config.page)
 }
 
@@ -866,7 +1013,7 @@ mod latest_tests {
             region: "eu-marseille-1".into(),
             access_key: "ak".into(),
             secret_key: "sk".into(),
-            bucket: "axzuz14sllpf".into(),
+            bucket: "mynamespace".into(),
             windows64_key: String::new(),
             windows32_key: String::new(),
             osxkey: String::new(),
@@ -883,7 +1030,7 @@ mod latest_tests {
             target.endpoint,
             "https://compat.objectstorage.eu-marseille-1.oraclecloud.com"
         );
-        assert_eq!(target.bucket, "axzuz14sllpf");
+        assert_eq!(target.bucket, "mynamespace");
         assert!(!target.path_style);
         assert_eq!(target.lead, "");
         assert_eq!(target.prefix, "master/sctgdesk-releases/sctgdesk-");
@@ -898,7 +1045,7 @@ mod latest_tests {
         .unwrap();
         assert_eq!(
             target.endpoint,
-            "https://axzuz14sllpf.compat.objectstorage.eu-marseille-1.oraclecloud.com"
+            "https://mynamespace.compat.objectstorage.eu-marseille-1.oraclecloud.com"
         );
         assert_eq!(target.bucket, "master");
         assert!(target.path_style);

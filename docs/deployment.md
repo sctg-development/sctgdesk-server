@@ -253,7 +253,11 @@ The client can ask your server for new versions. `hbbs` reads `S3CONFIG_FILE` (`
 bucket, keys, and the object keys of the installers, with `{version}` as a placeholder) and answers the update check
 and the download links. Details and the format are in [REST API](api.md#software-update-endpoints). **The file holds
 the credentials of your bucket**: give it a read-only key, never commit the real one, and note that the copy in this
-repository is an example only.
+repository is an example only. Until `AccessKey` and `SecretKey` are replaced, `hbbs` gives no download link and says why
+in its log.
+
+Up to 1.1.16-sctg.17 the example held a real secret key, public since 2024 and now revoked. `hbbs` refuses it, with a
+warning at each start: put your own key in the file, or ignore the warning if you do not distribute a client.
 
 ### Health probes
 
