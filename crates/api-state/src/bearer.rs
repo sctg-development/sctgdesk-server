@@ -34,6 +34,9 @@ pub struct AuthenticatedUserInfo {
     pub session_id: SessionId,
     pub user_id: UserId,
     pub access_token: Token,
+    pub username: String,
+    /// Read from the database for this request.
+    pub admin: bool,
 }
 
 #[derive(Debug)]
@@ -61,17 +64,13 @@ where
 
         let state = try_outcome!(request.guard::<&State<ApiState>>().await);
 
-        let access_token_info = unwrap_or_return!(state
+        let info = unwrap_or_return!(state
             .find_session(&access_token)
             .await
             .ok_or(Outcome::Forward(Status::Unauthorized)));
 
         let authenticated_user = AuthenticatedUser {
-            info: AuthenticatedUserInfo {
-                session_id: access_token_info.session_id,
-                user_id: access_token_info.user_id,
-                access_token,
-            },
+            info,
             _ph: PhantomData,
         };
 
@@ -87,28 +86,15 @@ where
     type Error = T::Error;
 
     async fn from_request(request: &'r Request<'_>) -> Outcome<Self, Self::Error> {
-        let state = try_outcome!(request.guard::<&State<ApiState>>().await);
         let user = try_outcome!(request.guard::<AuthenticatedUser<T>>().await);
-
-        state
-            .with_user_info(
-                &user.info.user_id,
-                |user_info| -> Outcome<Self, Self::Error> {
-                    if !user_info.admin {
-                        return Outcome::Forward(Status::Unauthorized);
-                    }
-
-                    let authenticated_admin = AuthenticatedAdmin {
-                        info: user.info.clone(),
-                        username: user_info.username.clone(),
-                        _ph: PhantomData,
-                    };
-
-                    Outcome::Success(authenticated_admin)
-                },
-            )
-            .await
-            .unwrap_or_else(|| Outcome::Forward(Status::Unauthorized))
+        if !user.info.admin {
+            return Outcome::Forward(Status::Unauthorized);
+        }
+        Outcome::Success(AuthenticatedAdmin {
+            username: user.info.username.clone(),
+            info: user.info,
+            _ph: PhantomData,
+        })
     }
 }
 

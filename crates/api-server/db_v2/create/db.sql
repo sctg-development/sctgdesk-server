@@ -71,7 +71,9 @@ CREATE TABLE IF NOT EXISTS "user" (
                                     info JSON not null DEFAULT '{}', strategy blob, "tfa" blob null) without rowid;
 -- $2b$12$.SfrHeV5frv0FQTM8X33OerLMu1YthqJdMP1oqpFUGh7dfgr41iGG = bcrypt('Hello,world!')
 -- named columns: the user table later gets avatar and language columns (see Database::init_db)
-INSERT OR IGNORE INTO user (guid,name,email,phone,password,note,status,grp,created_at,team,role,info,strategy,tfa) VALUES(X'018f2556230179eb91a2cffe5ced4236','admin','admin@example.org',NULL,'$2b$12$.SfrHeV5frv0FQTM8X33OerLMu1YthqJdMP1oqpFUGh7dfgr41iGG','',1,X'018f255622fb73ee9afdbbcdc0cc387b','2024-04-28 15:32:33',X'018f255622f77778a006702ca5c23714',1,'{"email_alarm_notification":true}',NULL,NULL);
+-- This file runs at every start: the default administrator is only created when there is no user at all, otherwise
+-- deleting it would bring it back with its public password. Its address books follow it.
+INSERT OR IGNORE INTO user (guid,name,email,phone,password,note,status,grp,created_at,team,role,info,strategy,tfa) SELECT X'018f2556230179eb91a2cffe5ced4236','admin','admin@example.org',NULL,'$2b$12$.SfrHeV5frv0FQTM8X33OerLMu1YthqJdMP1oqpFUGh7dfgr41iGG','',1,X'018f255622fb73ee9afdbbcdc0cc387b','2024-04-28 15:32:33',X'018f255622f77778a006702ca5c23714',1,'{"email_alarm_notification":true}',NULL,NULL WHERE NOT EXISTS (SELECT 1 FROM user);
 CREATE TABLE IF NOT EXISTS grp (
                                     guid blob primary key not null,
                                     team blob not null,
@@ -170,8 +172,8 @@ CREATE TABLE IF NOT EXISTS ab (
                                     created_at datetime not null default(current_timestamp),
                                     info text not null
 ) without rowid;
-INSERT OR IGNORE INTO ab VALUES(X'018f255623117efa9d25470a9160c6d5','admin''s Personal Address Book',X'018f2556230179eb91a2cffe5ced4236',1,NULL,'2024-04-28 15:32:33','{}');
-INSERT OR IGNORE INTO ab VALUES(X'018f255623117efa9d25470a9160c6d7','Default''s Shared Address Book',X'018f2556230179eb91a2cffe5ced4236',0,NULL,'2024-04-28 15:32:33','{}');
+INSERT OR IGNORE INTO ab SELECT X'018f255623117efa9d25470a9160c6d5','admin''s Personal Address Book',X'018f2556230179eb91a2cffe5ced4236',1,NULL,'2024-04-28 15:32:33','{}' WHERE EXISTS (SELECT 1 FROM user WHERE guid = X'018f2556230179eb91a2cffe5ced4236');
+INSERT OR IGNORE INTO ab SELECT X'018f255623117efa9d25470a9160c6d7','Default''s Shared Address Book',X'018f2556230179eb91a2cffe5ced4236',0,NULL,'2024-04-28 15:32:33','{}' WHERE EXISTS (SELECT 1 FROM user WHERE guid = X'018f2556230179eb91a2cffe5ced4236');
 CREATE TABLE IF NOT EXISTS ab_peer (
                                     guid blob primary key not null,
                                     ab blob not null,
@@ -196,7 +198,7 @@ CREATE TABLE IF NOT EXISTS ab_rule (
                                     rule tinyint not null,
                                     created_at datetime not null default(current_timestamp)
 ) without rowid;
-INSERT OR IGNORE INTO ab_rule VALUES(X'018f255623117efa9d25470a9160c6d9',X'018f255623117efa9d25470a9160c6d7',NULL,X'018f255622fb73ee9afdbbcdc0cc387b',3,current_timestamp);
+INSERT OR IGNORE INTO ab_rule SELECT X'018f255623117efa9d25470a9160c6d9',X'018f255623117efa9d25470a9160c6d7',NULL,X'018f255622fb73ee9afdbbcdc0cc387b',3,current_timestamp WHERE EXISTS (SELECT 1 FROM ab WHERE guid = X'018f255623117efa9d25470a9160c6d7');
 CREATE UNIQUE INDEX IF NOT EXISTS index_team_name on team (name);
 CREATE INDEX IF NOT EXISTS index_session_user on session ("user");
 CREATE INDEX IF NOT EXISTS index_session_expiry_at on session (expiry_at);

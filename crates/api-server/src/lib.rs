@@ -2506,6 +2506,16 @@ async fn user_add(
     Ok(Json(response))
 }
 
+/// The `msg` of an answer when a user could not be disabled or deleted (the console shows a failure when it is not
+/// "success").
+fn user_change_error(error: state::UserChangeError) -> &'static str {
+    match error {
+        state::UserChangeError::NotFound => "error: Unknown user",
+        state::UserChangeError::LastAdmin => "error: The last active administrator must be kept",
+        state::UserChangeError::Internal => "error: Internal error",
+    }
+}
+
 /// # Delete user
 ///
 /// This function is an API endpoint that deletes a user.
@@ -2530,14 +2540,15 @@ async fn user_delete(
     let delete_users = request.0;
 
     let mut count = 0;
+    let mut msg = "success";
     for uuid in delete_users.rows {
-        let res = state.user_delete(uuid.as_str()).await;
-        if res.is_some() {
-            count += 1;
+        match state.user_delete(uuid.as_str()).await {
+            Ok(()) => count += 1,
+            Err(e) => msg = user_change_error(e),
         }
     }
     let response = UsersResponse {
-        msg: "success".to_string(),
+        msg: msg.to_string(),
         total: count,
         data: "[{}]".to_string(),
     };
@@ -2569,16 +2580,18 @@ async fn user_enable(
     let enable_users = request.0;
 
     let mut count = 0;
+    let mut msg = "success";
     for uuid in enable_users.rows {
-        let res = state
+        match state
             .user_change_status(uuid.as_str(), enable_users.disable)
-            .await;
-        if res.is_some() {
-            count += 1;
+            .await
+        {
+            Ok(()) => count += 1,
+            Err(e) => msg = user_change_error(e),
         }
     }
     let response = UsersResponse {
-        msg: "success".to_string(),
+        msg: msg.to_string(),
         total: count,
         data: "[{}]".to_string(),
     };
@@ -2635,10 +2648,14 @@ async fn user_update(
         user_update.group_name = None;
     }
     // an update that could not be applied (e.g. an unknown group) is reported instead of answering "success"
-    if state.user_update(guid, user_update).await.is_none() {
-        return Err(status::Custom(Status::NotFound, ()));
+    match state.user_update(guid, user_update).await {
+        Ok(()) => Ok(Json(response)),
+        Err(state::UserChangeError::NotFound) => Err(status::Custom(Status::NotFound, ())),
+        Err(state::UserChangeError::LastAdmin) => Err(status::Custom(Status::Conflict, ())),
+        Err(state::UserChangeError::Internal) => {
+            Err(status::Custom(Status::InternalServerError, ()))
+        }
     }
-    Ok(Json(response))
 }
 
 /// # Add OIDC Provider
