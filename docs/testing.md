@@ -74,4 +74,6 @@ Some tests need the server of the same release (group deletion answers 409 only 
 
 - Prefer small tests next to the code, like `key_exchange_tests` in `src/rendezvous_server.rs`.
 - Tests must not need the network or your production database: use a temporary SQLite file.
+- Do not commit credentials: `no_real_credentials_in_the_repository` (`crates/api-s3software`) fails when an `AccessKey` or a
+  `SecretKey` is not a placeholder starting with `your_`.
 - Do not commit generated files (`s3config.toml` credentials, databases touched by a build).

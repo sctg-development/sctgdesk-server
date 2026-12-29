@@ -6,15 +6,17 @@
 Page = "https://github.com/rustdesk/rustdesk/releases/latest"
 
 # The endpoint of the S3 compatible storage
-Endpoint = "https://compat.objectstorage.eu-london-1.oraclecloud.com"
+Endpoint = "https://s3.example.org"
 # The region of the S3 compatible storage
-Region = "eu-london-1"
+Region = "us-east-1"
+# These values are examples: until the two keys below are replaced, hbbs gives no download link.
+# Use a key that can only read the bucket, and never commit the real one.
 # The access key of the S3 compatible storage
-AccessKey = "c324ead11faa0d87337c07ddc4a1129fab76188d"
+AccessKey = "your_access_key"
 # The secret key of the S3 compatible storage
-SecretKey = "GJurV55f/LD36kjZFpchZMj/uvgTqxHyFkBchUUa8KA="
+SecretKey = "your_secret_key"
 # The bucket of the S3 compatible storage
-Bucket = "aezoz24elapn"
+Bucket = "your_bucket"
 # A key below is either the object itself (sctgdesk-1.2.6.dmg), or contains {version} to designate the newest
 # version found in the bucket (sctgdesk-{version}.dmg): nothing has to be edited at each release.
 # The bucket is listed at most every five minutes.

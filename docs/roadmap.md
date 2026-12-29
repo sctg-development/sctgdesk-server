@@ -33,7 +33,6 @@ Open work, roughly in priority order. Nothing here is a promise; each item is a 
 ## Compliance
 
 - AGPL section 13: a source link in the web console footer and in `--version`, and exact sources per release.
-- Replace the credentials-looking values in `s3config.toml` with examples (the values in the repository are fake).
 - Non-affiliation notice in the README ([ADR 0004](adr/0004-license-and-trademark.md)).
 
 ## Releases
