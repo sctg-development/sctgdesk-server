@@ -169,6 +169,25 @@ backend hbbr_wss_backend
     server srv_main 127.0.0.1:21119
 ```
 
+### The address of the clients behind a proxy
+
+On the WebSocket ports (21118, 21119) every connection comes from the proxy. To know the real address of the clients,
+`hbbs` and `hbbr` read `X-Real-IP` and `X-Forwarded-For`, but only from the proxies listed in `TRUSTED_PROXIES`:
+
+```
+TRUSTED_PROXIES=127.0.0.1,10.0.0.0/8
+```
+
+The default is to trust nobody, and the address is then the one of the proxy. `hbbs` uses the address as one of the proofs
+that a device is itself, so list a proxy **only if it sets one of these headers itself and removes or completes the one a
+client sent**. The HAProxy example above does not: its WebSocket frontends forward the bytes without reading them. When
+the two headers disagree, neither is believed.
+
+Up to 1.1.16-sctg.17 these headers were believed from any client. If your proxy sets them, add `TRUSTED_PROXIES` when you
+upgrade; otherwise `hbbs` says once in its log that it ignores them.
+
+### Notes
+
 Here `hbbs` is started with `--api-port=21113` so that the proxy can own 21114 and 443; the API is then not reachable
 without TLS from outside, as long as the firewall does not open 21113. The timeouts above are short: raise
 `timeout client` and `timeout server` if WebSocket sessions are cut. `hbbs` does not log the WebSocket rendezvous

@@ -32,6 +32,9 @@ request, and plain HTTP to the API. They exist because each of these failed in p
 | `key_exchange_works_with_the_official_client_logic` | a change that breaks the official client's handshake |
 | `a_group_is_deleted_only_when_it_has_no_user` | deleting a group answered 200 whatever happened and left its users pointing at a group that no longer exists; it now needs no body, answers 404 / 409 |
 | `the_uuid_of_a_device_is_not_given_to_any_user` | `GET /api/peers` gave the uuid of a device to every user who could see it, and the server accepts it as proof of being the device |
+| `a_device_report_needs_both_its_id_and_its_uuid` | a system information or heartbeat report changed every device with the uuid, former ids of the machine included; without uuid it made the handler panic |
+| `the_debug_log_holds_no_secret` | `RUST_LOG=debug` wrote passwords, tokens, uuids and address books in the log; at the default level Rocket also quoted unreadable bodies (a password) and the queries of the URLs (the code of a sign-in) |
+| `the_address_in_a_header_is_only_read_from_a_trusted_proxy` | any client could choose its address with `X-Real-IP` on the WebSocket port |
 | `a_session_survives_a_restart` | every restart of `hbbs` logged all users out (the sessions were only in memory); also checks `/api/device-group/accessible` and that a logout is final |
 | `disabling_demoting_or_deleting_a_user_applies_at_once` | the rights of a session were read once, at the login: a disabled, demoted or deleted user kept them until the next restart |
 | `a_deleted_default_admin_does_not_come_back` | every start recreated the default administrator, with its public password, if it had been deleted; also checks that the last administrator cannot be deleted |

@@ -287,7 +287,8 @@ async fn login(
         access_token,
     };
 
-    log::debug!("login: {:?}", request);
+    // never the request: it holds the password
+    log::debug!("login: {:?} on {:?}", request.username, request.id);
     state
         .record_device_login(&request.username, &request.id)
         .await;
@@ -398,9 +399,6 @@ async fn ab_get_handler(
     // Check if the server is in maintenance mode
     state.check_maintenance().await;
 
-    // Debug log the reply
-    log::debug!("ab get reply: {:?}", Json(&reply));
-
     // Return the reply as JSON
     Ok(Json(reply))
 }
@@ -413,11 +411,10 @@ async fn ab(
     user: AuthenticatedUser,
     request: Json<AbRequest>,
 ) -> Result<(), status::Unauthorized<()>> {
-    log::debug!("ab: {:?}", request);
-
     let ab = request.data.clone();
 
-    log::debug!("new ab: {:?}", &ab);
+    // not its content: an address book holds passwords of devices
+    log::debug!("new ab: {} bytes", ab.len());
 
     let ab = AddressBook {
         ab,
@@ -458,7 +455,7 @@ async fn current_user(
     user: AuthenticatedUser,
     request: Json<CurrentUserRequest>,
 ) -> Result<Json<CurrentUserResponse>, status::Unauthorized<()>> {
-    log::debug!("current_user authenticated request: {:?}", request);
+    log::debug!("current_user request of the device {:?}", request.id);
 
     let username = unwrap_or_return!(state
         .get_current_user_name(&user.info)
@@ -1176,7 +1173,7 @@ async fn logout(
     user: AuthenticatedUser,
     request: Json<CurrentUserRequest>,
 ) -> Result<Json<LogoutReply>, status::Unauthorized<()>> {
-    log::debug!("logout: {:?}", request);
+    log::debug!("logout on the device {:?}", request.id);
 
     let _ = unwrap_or_return!(state
         .user_logout(&user.info)
@@ -1212,7 +1209,8 @@ async fn logout(
 #[openapi(tag = "peer")]
 #[post("/api/heartbeat", format = "application/json", data = "<request>")]
 async fn heartbeat(state: &State<ApiState>, request: Json<HeartbeatRequest>) -> String {
-    log::debug!("heartbeat: {:?}", request);
+    // without the uuid, which the server accepts as proof of being the device
+    log::debug!("heartbeat: {:?} version {}", request.id, request.ver);
     let heartbeat = request.0;
     let res = state.update_heartbeat(heartbeat).await;
     log::debug!("res: {:?}", res);
@@ -1724,9 +1722,7 @@ async fn oidc_auth(
     state: &State<ApiState>,
     request: ExtendedJson<OidcAuthRequest>,
 ) -> Json<OidcAuthUrl> {
-    log::debug!("oidc_auth: {:?}", request);
     let headers = request.headers();
-    log::debug!("headers: {:?}", headers);
     let request = request.data;
 
     let uuid_code = Uuid::new_v4().to_string();
@@ -1795,7 +1791,8 @@ async fn oidc_auth(
             },
         )
         .await;
-    log::debug!("uuid_code: {:?}", uuid_code);
+    // not `uuid_code`: whoever has it receives the session at the end of the sign-in
+    log::debug!("oidc_auth: sign-in started");
 
     Json(OidcAuthUrl {
         url: redirect_url.clone(),
@@ -1893,7 +1890,7 @@ async fn oidc_state(
     id: &str,
     uuid: &str,
 ) -> Json<Option<OidcResponse>> {
-    log::debug!("oidc_state: {:?} {:?} {:?}", code, id, uuid);
+    log::debug!("oidc_state of the device {:?}", id);
 
     let res = state.oidc_check_session(code.to_string()).await;
 

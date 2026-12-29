@@ -124,12 +124,22 @@ pub struct SystemInfo {
     pub ip: Option<String>,
 }
 
-#[derive(Deserialize, Debug, JsonSchema)]
+#[derive(Deserialize, JsonSchema)]
 pub struct LoginRequest {
     pub username: String,
     pub password: String,
     pub id: String,
     pub uuid: String,
+}
+
+/// By hand, without the password and the uuid: a request printed in a log must not give them away.
+impl std::fmt::Debug for LoginRequest {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("LoginRequest")
+            .field("username", &self.username)
+            .field("id", &self.id)
+            .finish_non_exhaustive()
+    }
 }
 
 #[derive(Deserialize, Serialize, Debug, JsonSchema, Clone, Default)]

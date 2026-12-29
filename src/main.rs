@@ -102,7 +102,7 @@ fn log_format(
         record.level(),
         file,
         line,
-        record.args()
+        json_log::message(record)
     )
 }
 
