@@ -48,6 +48,8 @@ export default {
       "update": "Gruppe aktualisieren",
       "name": "Gruppenname",
       "confirmDelete": "Möchten Sie diese Gruppe wirklich löschen?",
+      "notEmpty": "Diese Gruppe enthält noch Benutzer: Verschieben Sie die Benutzer in eine andere Gruppe, bevor Sie die Gruppe löschen.",
+      "deleteFailed": "Gruppe konnte nicht gelöscht werden.",
       "canConnectTo": "Darf sich verbinden mit",
       "canBeReachedBy": "Erreichbar für"
     },
