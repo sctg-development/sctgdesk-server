@@ -437,6 +437,114 @@ async fn logged_in_only_checks_tokens_on_the_configured_api_port() {
     );
 }
 
+/// A device registered over UDP, which is where `hbbs` writes to it.
+fn register_device(id: &str) -> std::net::UdpSocket {
+    let device = std::net::UdpSocket::bind(("127.0.0.1", 0)).unwrap();
+    device.connect(("127.0.0.1", RENDEZVOUS_PORT)).unwrap();
+    let mut msg = RendezvousMessage::new();
+    msg.set_register_pk(RegisterPk {
+        id: id.into(),
+        uuid: "uuid".into(),
+        pk: "pk".into(),
+        ..Default::default()
+    });
+    device.send(&msg.write_to_bytes().unwrap()).unwrap();
+    match received_by(&device, 5_000) {
+        Some(rendezvous_message::Union::RegisterPkResponse(r)) => {
+            assert_eq!(r.result, register_pk_response::Result::OK.into())
+        }
+        other => panic!("expected a RegisterPkResponse, got {other:?}"),
+    }
+    device
+}
+
+fn received_by(device: &std::net::UdpSocket, ms: u64) -> Option<rendezvous_message::Union> {
+    device
+        .set_read_timeout(Some(Duration::from_millis(ms)))
+        .unwrap();
+    let mut buf = [0u8; 1500];
+    let n = device.recv(&mut buf).ok()?;
+    RendezvousMessage::parse_from_bytes(&buf[..n])
+        .unwrap()
+        .union
+}
+
+/// Asks for a relayed connection as `request_relay` of the client does (it sends no key), and returns the connection.
+async fn request_relay(public_key: &str, token: &str) -> Stream {
+    let mut conn = connect_and_exchange_keys(public_key).await.unwrap();
+    let mut msg = RendezvousMessage::new();
+    msg.set_request_relay(RequestRelay {
+        id: "123456789".into(),
+        uuid: "relay-uuid".into(),
+        token: token.into(),
+        ..Default::default()
+    });
+    conn.send(&msg).await.unwrap();
+    conn
+}
+
+/// Why the server refused a relayed connection. The client gives up and shows it.
+async fn relay_refusal(conn: &mut Stream) -> String {
+    let answer = conn
+        .next_timeout(15_000)
+        .await
+        .expect("no answer to the relay request")
+        .unwrap();
+    match RendezvousMessage::parse_from_bytes(&answer).unwrap().union {
+        Some(rendezvous_message::Union::RelayResponse(r)) => r.refuse_reason,
+        other => panic!("expected a RelayResponse, got {other:?}"),
+    }
+}
+
+#[hbb_common::tokio::test(crate = "hbb_common::tokio")]
+async fn logged_in_only_also_covers_relay_requests() {
+    let _lock = ONE_SERVER_AT_A_TIME
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let server = Server::start(&["--logged-in-only"], &[]);
+    let key = server.public_key();
+    let device = register_device("123456789");
+    let live = login(&server, "admin", "Hello,world!", "ADMIN");
+    let ended = login(&server, "admin", "Hello,world!", "ADMIN");
+    let logout = r#"{"id":"ADMIN","uuid":"ZTJl"}"#;
+    assert_eq!(
+        server.http("POST", "/api/logout", Some(&ended), logout).0,
+        200
+    );
+
+    for (token, expected) in [
+        ("", "You have not logged in"),
+        ("abc", "session expired"),
+        (&ended, "session expired"),
+    ] {
+        let mut conn = request_relay(&key, token).await;
+        let got = received_by(&device, 1_000);
+        assert!(got.is_none(), "token {token:?} reached the device: {got:?}");
+        let refusal = relay_refusal(&mut conn).await;
+        assert!(refusal.contains(expected), "token {token:?}: {refusal:?}");
+    }
+
+    let _conn = request_relay(&key, &live).await;
+    match received_by(&device, 10_000) {
+        Some(rendezvous_message::Union::RequestRelay(r)) => assert_eq!(r.uuid, "relay-uuid"),
+        other => panic!("expected a RequestRelay, got {other:?}"),
+    }
+}
+
+#[hbb_common::tokio::test(crate = "hbb_common::tokio")]
+async fn relay_requests_need_no_login_by_default() {
+    let _lock = ONE_SERVER_AT_A_TIME
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let server = Server::start(&[], &[]);
+    let device = register_device("123456789");
+    let _conn = request_relay(&server.public_key(), "").await;
+    match received_by(&device, 5_000) {
+        Some(rendezvous_message::Union::RequestRelay(r)) => assert_eq!(r.uuid, "relay-uuid"),
+        other => panic!("expected a RequestRelay, got {other:?}"),
+    }
+}
+
 // ---- the history of the connections, with the protocol of the RustDesk clients (issue #29) ----
 
 fn audit_json(body: &str) -> serde_json::Value {
