@@ -33,6 +33,8 @@ request, and plain HTTP to the API. They exist because each of these failed in p
 | `a_group_is_deleted_only_when_it_has_no_user` | deleting a group answered 200 whatever happened and left its users pointing at a group that no longer exists; it now needs no body, answers 404 / 409 |
 | `the_uuid_of_a_device_is_not_given_to_any_user` | `GET /api/peers` gave the uuid of a device to every user who could see it, and the server accepts it as proof of being the device |
 | `a_session_survives_a_restart` | every restart of `hbbs` logged all users out (the sessions were only in memory); also checks `/api/device-group/accessible` and that a logout is final |
+| `disabling_demoting_or_deleting_a_user_applies_at_once` | the rights of a session were read once, at the login: a disabled, demoted or deleted user kept them until the next restart |
+| `a_deleted_default_admin_does_not_come_back` | every start recreated the default administrator, with its public password, if it had been deleted; also checks that the last administrator cannot be deleted |
 
 `hbbs` listens on fixed ports (21115, 21116, 21118), so these tests run one after the other and need the ports free:
 stop a local `hbbs` first.
@@ -48,7 +50,9 @@ change in `rendezvous_server.rs`.
 `web/console/e2e/` holds Playwright tests that drive the console in a real browser against a real server: Cancel,
 Escape and click outside on every user and group dialog, moving a user between groups (checked through the API, not
 only on screen, and with each network answer delayed in turn to catch ordering bugs), deleting groups, and the sign-in
-session (survives a reload, ends on sign out or on an invalid token, no uncaught JavaScript error).
+session (survives a reload, ends on sign out or on an invalid token, no uncaught JavaScript error), and the dashboard
+and user menu of an account that is not an administrator (no empty charts, a long name stays inside the menu), and the users table (long names never hide the
+actions, buttons stay readable under the mouse).
 
 ```
 cd web/console

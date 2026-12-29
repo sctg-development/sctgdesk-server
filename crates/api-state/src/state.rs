@@ -13,7 +13,7 @@
 //
 // You should have received a copy of the Affero General Public License
 // along with SCTGDesk. If not, see <https://www.gnu.org/licenses/agpl-3.0.html>.
-use crate::database::DatabaseUserInfo;
+use crate::database::{DatabaseUserInfo, UserChangeError};
 use crate::types;
 use crate::{
     bearer::AuthenticatedUserInfo, database::Database, password::UserPasswordInfo, SessionId,
@@ -70,11 +70,11 @@ struct SessionsState {
     sessions: HashMap<SessionId, SessionInfo>,
 }
 
+/// What is kept in memory about a logged-in user. Not its name nor its rights: they are read from the database at
+/// each request (see [`ApiState::find_session`]).
 #[derive(Debug, Default)]
-pub struct UserInfo {
+struct UserInfo {
     sessions_count: usize,
-    pub username: String,
-    pub admin: bool,
 }
 
 #[derive(Debug, Default)]
@@ -190,9 +190,7 @@ impl ApiState {
 
         drop(conn);
 
-        let access_token = self
-            .get_access_token(user_id, username, db_user_info.admin)
-            .await;
+        let access_token = self.get_access_token(user_id).await;
 
         Some((
             utils::UserInfo {
@@ -205,23 +203,20 @@ impl ApiState {
         ))
     }
 
-    async fn get_access_token(&self, user_id: Vec<u8>, username: &String, is_admin: bool) -> Token {
+    async fn get_access_token(&self, user_id: Vec<u8>) -> Token {
         let access_token = Token::new_random();
-        self.register_session(access_token, user_id.clone(), username, is_admin)
-            .await;
+        self.register_session(access_token, user_id.clone()).await;
         self.db.save_session(&access_token, &user_id).await;
         access_token
     }
 
     /// Adds a session to the state (a new login, or one restored from the database).
-    async fn register_session(
-        &self,
-        access_token: Token,
-        user_id: Vec<u8>,
-        username: &String,
-        is_admin: bool,
-    ) {
+    async fn register_session(&self, access_token: Token, user_id: Vec<u8>) -> SessionId {
         let mut state_access_tokens = self.access_tokens.write().await;
+        // two requests can restore the same session at once: the second one finds it
+        if let Some(info) = state_access_tokens.get(&access_token) {
+            return info.session_id;
+        }
         let mut state_sessions = self.sessions.write().await;
         let mut state_users = self.users.write().await;
 
@@ -231,11 +226,7 @@ impl ApiState {
         if let Some(user_info) = state_users.get_mut(&user_id) {
             user_info.sessions_count += 1;
         } else {
-            let user_info = UserInfo {
-                sessions_count: 1,
-                username: username.clone(),
-                admin: is_admin,
-            };
+            let user_info = UserInfo { sessions_count: 1 };
             state_users.insert(user_id.clone(), user_info);
 
             let mut state_address_books = self.address_books.write().await;
@@ -255,25 +246,49 @@ impl ApiState {
 
         let _ = state_sessions.sessions.insert(session_id, session_info);
         let _ = state_access_tokens.insert(access_token, access_token_info);
+        session_id
     }
 
-    /// A session that the state does not know (the server was restarted since the login) is looked up in the
-    /// database, and restored when it is still valid.
-    pub async fn find_session(&self, access_token: &Token) -> Option<AccessTokenInfo> {
-        if let Some(info) = self.access_tokens.read().await.get(access_token) {
-            return Some(info.clone());
-        }
-        let (user_id, username, is_admin) = self.db.find_session_user(access_token).await?;
-        // two requests can restore the same session at once: the second one finds it
-        {
-            let state_access_tokens = self.access_tokens.read().await;
-            if let Some(info) = state_access_tokens.get(access_token) {
-                return Some(info.clone());
+    /// Removes a session from the state; `None` if it is not there.
+    async fn unregister_session(&self, access_token: &Token) -> Option<()> {
+        let mut state_access_tokens = self.access_tokens.write().await;
+        let mut state_sessions = self.sessions.write().await;
+        let mut state_users = self.users.write().await;
+
+        let info = state_access_tokens.remove(access_token)?;
+        state_sessions.sessions.remove(&info.session_id);
+
+        let user_info = state_users.get_mut(&info.user_id)?;
+        user_info.sessions_count -= 1;
+        if user_info.sessions_count == 0 {
+            state_users.remove(&info.user_id);
+
+            let mut state_address_books = self.address_books.write().await;
+            if let Some(abi) = state_address_books.get_mut(&info.user_id) {
+                abi.remove_after_flush = true;
             }
         }
-        self.register_session(*access_token, user_id, &username, is_admin)
-            .await;
-        self.access_tokens.read().await.get(access_token).cloned()
+        Some(())
+    }
+
+    /// The user of a session, `None` if the session ended or its user is disabled or deleted.
+    ///
+    /// The database is asked every time, and the name and the rights come from it: a user that is disabled, demoted
+    /// or deleted must not keep its access until the server restarts. It also restores the sessions of before a
+    /// restart, which the state does not know.
+    pub async fn find_session(&self, access_token: &Token) -> Option<AuthenticatedUserInfo> {
+        let Some((user_id, username, admin)) = self.db.find_session_user(access_token).await else {
+            self.unregister_session(access_token).await;
+            return None;
+        };
+        let session_id = self.register_session(*access_token, user_id.clone()).await;
+        Some(AuthenticatedUserInfo {
+            session_id,
+            user_id,
+            access_token: *access_token,
+            username,
+            admin,
+        })
     }
 
     pub async fn get_user_address_book(&self, user_id: UserId) -> Option<AddressBook> {
@@ -331,66 +346,18 @@ impl ApiState {
         Some(())
     }
 
-    /// Log out the given user from the state.
-    ///
-    /// This function is used to log out a user when the user's session is
-    /// invalidated (e.g. when the user changes their password).
-    ///
-    /// This function removes the user's access token and session from the
-    /// state, and decrements the number of sessions for the user. If the number
-    /// of sessions for the user reaches 0, the user is removed from the state
-    /// entirely.
-    ///
-    /// # Returns
-    ///
-    /// This function returns `None` if the user is not present in the state,
-    /// or if removing their session and access token from the state fails.
-    /// If the function returns `Some(())`, the logout was successful.
+    /// Ends the session of a request, in the state and in the database. `None` if it had already ended.
     pub async fn user_logout(&self, user: &AuthenticatedUserInfo) -> Option<()> {
-        let mut state_access_tokens = self.access_tokens.write().await;
-        let mut state_sessions = self.sessions.write().await;
-        let mut state_users = self.users.write().await;
-
-        let user_info = state_users.get_mut(&user.user_id)?;
-        user_info.sessions_count -= 1;
-
-        if user_info.sessions_count == 0 {
-            state_users.remove(&user.user_id);
-
-            let mut state_address_books = self.address_books.write().await;
-            if let Some(abi) = state_address_books.get_mut(&user.user_id) {
-                abi.remove_after_flush = true;
-            }
-        }
-
-        state_sessions.sessions.remove(&user.session_id);
-        state_access_tokens.remove(&user.access_token);
         self.db.delete_session(&user.access_token).await;
-
-        Some(())
+        self.unregister_session(&user.access_token).await
     }
 
     pub async fn get_current_user_name(&self, user: &AuthenticatedUserInfo) -> Option<String> {
-        let state_users = self.users.read().await;
-        state_users.get(&user.user_id).map(|ui| ui.username.clone())
+        Some(user.username.clone())
     }
 
     pub async fn is_current_user_admin(&self, user: &AuthenticatedUserInfo) -> Option<bool> {
-        let state_users = self.users.read().await;
-        state_users.get(&user.user_id).map(|ui| ui.admin)
-    }
-
-    pub async fn with_user_info<R>(
-        &self,
-        user_id: &UserId,
-        mut f: impl FnMut(&UserInfo) -> R,
-    ) -> Option<R> {
-        let state_users = self.users.read().await;
-        if let Some(user_info) = state_users.get(user_id) {
-            Some(f(user_info))
-        } else {
-            None
-        }
+        Some(user.admin)
     }
 
     pub async fn ui_get_all_users(&self) -> Option<Vec<types::UserInfo>> {
@@ -425,8 +392,12 @@ impl ApiState {
         self.db.create_user(username, password, admin).await
     }
 
-    pub async fn user_delete(&self, user_id: &str) -> Option<()> {
-        self.db.delete_user(user_id).await
+    /// Deletes a user, see [`UserChangeError`] for the reasons it may be kept.
+    pub async fn user_delete(&self, user_id: &str) -> Result<(), UserChangeError> {
+        let guid = self.db.delete_user(user_id).await?;
+        // flushing the address book of a user that is gone would fail, and lose those flushed with it
+        self.address_books.write().await.remove(&guid);
+        Ok(())
     }
 
     pub async fn ui_get_user_info(&self, username: String) -> Option<types::UserInfo> {
@@ -583,9 +554,7 @@ impl ApiState {
                 log::debug!("oidc_check_session user not active");
                 return None;
             }
-            let token = self
-                .get_access_token(uuid_vec, &username, db_user_info.admin)
-                .await;
+            let token = self.get_access_token(uuid_vec).await;
             // User has completed the authorization flow
             oidc_sessions.remove(&uuid_code);
             return Some((token, username, db_user_info));
@@ -669,7 +638,11 @@ impl ApiState {
     }
 
     /// Change user status
-    pub async fn user_change_status(&self, user: &str, disable: bool) -> Option<()> {
+    pub async fn user_change_status(
+        &self,
+        user: &str,
+        disable: bool,
+    ) -> Result<(), UserChangeError> {
         self.db.user_change_status(user, disable as u32).await
     }
 
@@ -689,7 +662,7 @@ impl ApiState {
         &self,
         user_id: UserId,
         user_parameters: UpdateUserRequest,
-    ) -> Option<()> {
+    ) -> Result<(), UserChangeError> {
         self.db.user_update(user_id, user_parameters).await
     }
 
@@ -826,7 +799,6 @@ impl ApiState {
 #[cfg(test)]
 mod session_tests {
     use super::*;
-    use crate::bearer::AuthenticatedUserInfo;
     use crate::password::UserPasswordInfo;
 
     fn temp_db(name: &str) -> std::path::PathBuf {
@@ -870,15 +842,10 @@ mod session_tests {
 
         // a new process: nothing in memory
         let state = ApiState::new_with_db(&path).await;
-        let info = state
+        let who = state
             .find_session(&token)
             .await
             .expect("session restored after the restart");
-        let who = AuthenticatedUserInfo {
-            session_id: info.session_id,
-            user_id: info.user_id,
-            access_token: token,
-        };
         assert_eq!(
             state.get_current_user_name(&who).await.as_deref(),
             Some("alice")
@@ -899,6 +866,77 @@ mod session_tests {
         let path = temp_db("unknown");
         let state = state_with_user(&path).await;
         assert!(state.find_session(&Token::new_random()).await.is_none());
+    }
+
+    async fn guid_of(state: &ApiState, name: &str) -> String {
+        let users = state.get_all_users(Some(name), None, 1, 10).await.unwrap();
+        users[0].guid.clone()
+    }
+
+    async fn names(state: &ApiState) -> Vec<String> {
+        let users = state.get_all_users(None, None, 1, 10).await.unwrap();
+        let mut names: Vec<String> = users.into_iter().map(|u| u.name).collect();
+        names.sort();
+        names
+    }
+
+    /// `ab_legacy` has a foreign key on the user: with an address book, the user was not deleted at all.
+    #[tokio::test]
+    async fn a_user_with_a_legacy_address_book_is_deleted() {
+        let path = temp_db("legacy-ab");
+        let state = state_with_user(&path).await;
+        let guid = guid_of(&state, "alice").await;
+        let user_id = utils::uuid_into_guid(&guid).unwrap();
+        state
+            .db
+            .update_legacy_address_books(vec![(user_id.clone(), AddressBook::default())])
+            .await
+            .expect("address book saved");
+        assert!(state.get_user_address_book(user_id.clone()).await.is_some());
+
+        assert_eq!(state.user_delete(&guid).await, Ok(()));
+        assert_eq!(names(&state).await, ["admin"]);
+        assert!(state.get_user_address_book(user_id).await.is_none());
+        assert_eq!(
+            state.user_delete(&guid).await,
+            Err(UserChangeError::NotFound)
+        );
+    }
+
+    /// Nothing recreates an administrator, so the last active one is kept, whatever the way it is removed.
+    #[tokio::test]
+    async fn the_last_active_administrator_is_kept() {
+        let path = temp_db("last-admin");
+        let state = state_with_user(&path).await;
+        let (admin, alice) = (
+            guid_of(&state, "admin").await,
+            guid_of(&state, "alice").await,
+        );
+        let set_admin = |guid: &str, is_admin: bool| {
+            state.user_update(
+                utils::uuid_into_guid(guid).unwrap(),
+                UpdateUserRequest {
+                    is_admin: Some(is_admin),
+                    ..Default::default()
+                },
+            )
+        };
+        let refused = Err(UserChangeError::LastAdmin);
+        assert_eq!(state.user_delete(&admin).await, refused);
+        assert_eq!(state.user_change_status(&admin, false).await, refused);
+        assert_eq!(set_admin(&admin, false).await, refused);
+
+        // a disabled administrator does not count
+        assert_eq!(set_admin(&alice, true).await, Ok(()));
+        assert_eq!(state.user_change_status(&alice, false).await, Ok(()));
+        assert_eq!(state.user_delete(&admin).await, refused);
+
+        // with another active one, it can go, and a restart does not bring it back
+        assert_eq!(state.user_change_status(&alice, true).await, Ok(()));
+        assert_eq!(state.user_delete(&admin).await, Ok(()));
+        drop(state);
+        let state = ApiState::new_with_db(&path).await;
+        assert_eq!(names(&state).await, ["alice"]);
     }
 }
 
@@ -1012,12 +1050,7 @@ mod peer_visibility_tests {
             )
             .await
             .expect("alice login");
-        let alice_session = state.find_session(&alice_token).await.unwrap();
-        let alice_info = AuthenticatedUserInfo {
-            session_id: alice_session.session_id,
-            user_id: alice_session.user_id.clone(),
-            access_token: alice_token,
-        };
+        let alice_info = state.find_session(&alice_token).await.unwrap();
 
         // Non-admin path (get_peers_of_groups)
         let alice_peers = state
@@ -1029,7 +1062,7 @@ mod peer_visibility_tests {
         assert_eq!(owned.id, "100000001");
         assert_eq!(
             owned.user,
-            utils::guid_into_uuid(alice_session.user_id).unwrap()
+            utils::guid_into_uuid(alice_info.user_id).unwrap()
         );
         assert_eq!(owned.user_name, "alice");
         assert_eq!(owned.device_group_name, "Default");
@@ -1046,12 +1079,7 @@ mod peer_visibility_tests {
             )
             .await
             .expect("admin login");
-        let admin_session = state.find_session(&admin_token).await.unwrap();
-        let admin_info = AuthenticatedUserInfo {
-            session_id: admin_session.session_id,
-            user_id: admin_session.user_id,
-            access_token: admin_token,
-        };
+        let admin_info = state.find_session(&admin_token).await.unwrap();
 
         let all_peers = state
             .get_visible_peers(&admin_info)

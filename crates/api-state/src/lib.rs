@@ -23,7 +23,7 @@ mod state;
 pub use utils::{SessionId, UserId};
 
 pub use bearer::{AuthenticatedAdmin, AuthenticatedUser};
-pub use database::DeleteGroupError;
+pub use database::{DeleteGroupError, UserChangeError};
 pub use password::UserPasswordInfo;
 pub use profile::ProfileError;
 pub use state::ApiState;

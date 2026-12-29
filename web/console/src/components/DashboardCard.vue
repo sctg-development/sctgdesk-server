@@ -8,7 +8,8 @@ This website use:
 -->
 <template>
   <div>
-    <div class="flex">
+    <!-- The server only gives these totals to administrators: without them the two cards would stay empty -->
+    <div v-if="isAdmin" class="flex">
         <div class="w-1/3 rounded-3xl bg-white text-slate-600 shadow-xl mt-10 p-10">
             <h2 class="text-center text-2xl font-bold leading-9 tracking-tight text-gray-500">{{ t('dashboard.os') }}</h2>
             <canvas id="peersChart"></canvas>
@@ -55,7 +56,7 @@ This website use:
 </template>
 
 <script setup lang="ts">
-import { onMounted, ref } from 'vue';
+import { computed, onMounted, ref } from 'vue';
 import { useUserStore } from '@/stores/sctgDeskStore';
 import { Peer, PeerApi } from '@/api';
 import { t } from '@/i18n';
@@ -83,6 +84,12 @@ const NAMED_COLORS = [
     CHART_COLORS.purple,
     CHART_COLORS.grey,
 ];
+
+/**
+ * Whether the charts are shown. They count the devices of the whole server, so `/api/peers/count/*` and
+ * `/api/peers/cpus` answer administrators only (see docs/api.md).
+ */
+const isAdmin = computed(() => !!useUserStore().user?.admin);
 
 /** How many devices the "last connected" list shows. */
 const RECENT_COUNT = 10;
@@ -197,8 +204,10 @@ function createCpusChart(): void {
     });
 }
 onMounted(() => {
-    createPeersChart();
-    createCpusChart();
+    if (isAdmin.value) {
+        createPeersChart();
+        createCpusChart();
+    }
     loadRecentPeers();
 });
 </script>

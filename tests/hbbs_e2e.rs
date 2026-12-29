@@ -1572,3 +1572,158 @@ async fn the_uuid_of_a_device_is_not_given_to_any_user() {
         }
     }
 }
+
+/// The guid of a user, as an administrator reads it.
+fn guid_of(server: &Server, admin: &str, name: &str) -> String {
+    let (status, users) = server.http(
+        "GET",
+        "/api/user-list?current=1&pageSize=100",
+        Some(admin),
+        "",
+    );
+    assert_eq!(status, 200, "{users}");
+    json(&users)["data"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|u| u["name"] == name)
+        .unwrap_or_else(|| panic!("no user {name}: {users}"))["guid"]
+        .as_str()
+        .unwrap()
+        .to_owned()
+}
+
+fn add_user(server: &Server, admin: &str, name: &str, is_admin: bool) {
+    let body = format!(
+        r#"{{"name":"{name}","password":"pw-{name}-123","confirm-password":"pw-{name}-123","email":"{name}@x.org","is_admin":{is_admin},"group_name":"Default"}}"#
+    );
+    let (status, answer) = server.http("POST", "/api/user", Some(admin), &body);
+    assert_eq!(status, 200, "{answer}");
+}
+
+/// The rights of a session were read once, at the login: a disabled, demoted or deleted user kept them until the
+/// server restarted.
+#[test]
+fn disabling_demoting_or_deleting_a_user_applies_at_once() {
+    let _lock = ONE_SERVER_AT_A_TIME
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let server = Server::start(&[], &[]);
+    let admin = login(&server, "admin", "Hello,world!", "ADMIN");
+    for (name, is_admin) in [("bob", true), ("alice", false), ("carol", false)] {
+        add_user(&server, &admin, name, is_admin);
+    }
+    let session = |name: &str| login(&server, name, &format!("pw-{name}-123"), name);
+    let (bob, alice, carol) = (session("bob"), session("alice"), session("carol"));
+    let logged_in = |token: &str| server.post_with_bearer("/api/currentUser", token);
+    let admin_page = |token: &str| {
+        server
+            .http(
+                "GET",
+                "/api/user-list?current=1&pageSize=10",
+                Some(token),
+                "",
+            )
+            .0
+    };
+    let put = |body: String| {
+        let (status, answer) = server.http("PUT", "/api/user", Some(&admin), &body);
+        assert_eq!(status, 200, "{answer}");
+    };
+    let mut failures = Vec::new();
+    let mut check = |what: &str, got: u16, expected: u16| {
+        if got != expected {
+            failures.push(format!("{what}: {got} instead of {expected}"));
+        }
+    };
+
+    // demoted: still logged in, no longer an administrator
+    let guid = guid_of(&server, &admin, "bob");
+    check("bob, administrator", admin_page(&bob), 200);
+    put(format!(r#"{{"uuid":"{guid}","is_admin":false}}"#));
+    check("bob, demoted, on an admin route", admin_page(&bob), 401);
+    check("bob, demoted, still logged in", logged_in(&bob), 200);
+    put(format!(r#"{{"uuid":"{guid}","is_admin":true}}"#));
+    check("bob, promoted again", admin_page(&bob), 200);
+
+    // disabled: logged out, and enabling the account again does not revive the old session
+    let guid = guid_of(&server, &admin, "alice");
+    check("alice, active", logged_in(&alice), 200);
+    // the flag is the one the console sends: `disable` holds the new *active* state
+    let set_active = |active: bool| {
+        let body = format!(r#"{{"rows":["{guid}"],"disable":{active}}}"#);
+        let (status, answer) = server.http("POST", "/api/enable-users", Some(&admin), &body);
+        assert_eq!((status, &json(&answer)["msg"]), (200, &"success".into()));
+    };
+    set_active(false);
+    check("alice, disabled", logged_in(&alice), 401);
+    set_active(true);
+    check("alice, enabled again, old session", logged_in(&alice), 401);
+    let alice = session("alice");
+    check("alice, enabled again, new session", logged_in(&alice), 200);
+    put(format!(r#"{{"uuid":"{guid}","status":0}}"#));
+    check("alice, disabled by an update", logged_in(&alice), 401);
+
+    // deleted
+    let guid = guid_of(&server, &admin, "carol");
+    check("carol, active", logged_in(&carol), 200);
+    let (status, answer) = server.http(
+        "DELETE",
+        "/api/user",
+        Some(&admin),
+        &format!(r#"{{"rows":["{guid}"]}}"#),
+    );
+    assert_eq!((status, &json(&answer)["total"]), (200, &1.into()));
+    check("carol, deleted", logged_in(&carol), 401);
+
+    check("the administrator", admin_page(&admin), 200);
+    assert!(failures.is_empty(), "{failures:#?}");
+}
+
+/// The default administrator was inserted at every start if missing: deleting it brought it back at the next restart,
+/// with its public password.
+#[test]
+fn a_deleted_default_admin_does_not_come_back() {
+    let _lock = ONE_SERVER_AT_A_TIME
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let mut server = Server::start(&[], &[]);
+    let admin = login(&server, "admin", "Hello,world!", "ADMIN");
+    add_user(&server, &admin, "root2", true);
+    let root2 = login(&server, "root2", "pw-root2-123", "ROOT2");
+    let delete = |server: &Server, name: &str| {
+        let body = format!(r#"{{"rows":["{}"]}}"#, guid_of(server, &root2, name));
+        let (status, answer) = server.http("DELETE", "/api/user", Some(&root2), &body);
+        assert_eq!(status, 200, "{answer}");
+        json(&answer)
+    };
+    assert_eq!(delete(&server, "admin")["total"], 1);
+
+    let default_login =
+        r#"{"username":"admin","password":"Hello,world!","id":"E2E","uuid":"ZTJl"}"#;
+    assert_eq!(
+        server.http("POST", "/api/login", None, default_login).0,
+        401
+    );
+    server.restart(&[]);
+    assert_eq!(
+        server.http("POST", "/api/login", None, default_login).0,
+        401,
+        "the default administrator is back with its default password"
+    );
+    assert_eq!(
+        server.post_with_bearer("/api/currentUser", &admin),
+        401,
+        "the session of the deleted administrator is back"
+    );
+
+    // nothing recreates an administrator any more, so the last one cannot be deleted
+    let answer = delete(&server, "root2");
+    assert_eq!(answer["total"], 0, "{answer}");
+    // the console compares this text to explain the refusal (UsersCard.vue)
+    assert_eq!(
+        answer["msg"], "error: The last active administrator must be kept",
+        "{answer}"
+    );
+    login(&server, "root2", "pw-root2-123", "ROOT2");
+}

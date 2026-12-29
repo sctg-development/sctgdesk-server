@@ -36,6 +36,7 @@ export default {
       "mismatch": "La contraseña y su confirmación no coinciden",
       "addFailed": "No se pudo añadir el usuario",
       "updateFailed": "No se pudo actualizar el usuario",
+      "lastAdmin": "No se puede eliminar, desactivar ni degradar al último administrador activo. Nombre antes a otro administrador.",
       "activateFailed": "No se pudo activar al usuario {name}",
       "deactivateFailed": "No se pudo desactivar al usuario {name}",
       "confirmDelete": "¿Seguro que desea eliminar este usuario?",
