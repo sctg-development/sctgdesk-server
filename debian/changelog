@@ -1,3 +1,9 @@
+rustdesk-server (1.1.16-sctg.16) UNRELEASED; urgency=high
+
+  * security (GHSA-4f4v-m67g-r2xj): --logged-in-only did not cover relay requests, so a client that was not logged in could still reach a registered device through the relay. The login is now checked for them too. Thanks to @manueldeprada for the report and the fix.
+  * security (GHSA-8428-7cjh-qc8w): GET /api/peers returned the uuid of the devices, which the server accepts as proof of being the device. The field is removed from the answer. Thanks to @manueldeprada for the report and the fix.
+  * api: GET /api/peers returns user_name, device_group_name and info.device_name, which the clients show in their list of accessible devices (issue #124). Thanks to @linjianbjfu.
+
 rustdesk-server (1.1.16-sctg.15) UNRELEASED; urgency=medium
 
   * add chinese translation in the web comsole - contribution of jannanyiye
