@@ -506,7 +506,7 @@ impl ApiState {
                     oidc_session.id.clone()
                 });
                 oidc_session.verified_emails = access_token.verified_emails;
-                log::debug!("oidc_session_exchange_code {:?}", oidc_session.auth_token);
+                log::debug!("oidc_session_exchange_code: the provider gave a token");
                 return Some(access_token.access_token);
             }
         }

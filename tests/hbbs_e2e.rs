@@ -1727,3 +1727,189 @@ fn a_deleted_default_admin_does_not_come_back() {
     );
     login(&server, "root2", "pw-root2-123", "ROOT2");
 }
+
+/// Writes a device in the database of the server, with the uuid `uuid-a` (`dXVpZC1h` as the clients send it).
+async fn insert_devices(server: &Server, ids: &[&str]) -> sqlx::SqlitePool {
+    let pool = sqlx::sqlite::SqlitePoolOptions::new()
+        .max_connections(1)
+        .connect(&format!("sqlite://{}/db_v2.sqlite3", server.dir.display()))
+        .await
+        .expect("the database of hbbs");
+    for id in ids {
+        sqlx::query(
+            "INSERT INTO peer (guid, id, uuid, pk, info) VALUES (randomblob(16), ?, CAST('uuid-a' AS BLOB), randomblob(32), '{}')",
+        )
+        .bind(id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    }
+    pool
+}
+
+/// A machine keeps its uuid when its id changes: a report used to change every device with this uuid, whatever the id,
+/// and a report without uuid made the handler panic.
+#[hbb_common::tokio::test(crate = "hbb_common::tokio")]
+async fn a_device_report_needs_both_its_id_and_its_uuid() {
+    let _lock = ONE_SERVER_AT_A_TIME
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let server = Server::start(&[], &[]);
+    let pool = insert_devices(&server, &["OLD_ID", "NEW_ID"]).await;
+    let sysinfo = |id: &str, uuid: &str| {
+        let body = format!(r#"{{"id":"{id}","hostname":"host-{id}"{uuid}}}"#);
+        server.http("POST", "/api/sysinfo", None, &body)
+    };
+    let not_found = (200, "ID_NOT_FOUND".to_owned());
+    assert_eq!(sysinfo("NOBODY", r#","uuid":"dXVpZC1h""#), not_found);
+    assert_eq!(sysinfo("NEW_ID", r#","uuid":"b3RoZXI=""#), not_found);
+    assert_eq!(sysinfo("NEW_ID", r#","uuid":"%%%""#), not_found);
+    assert_eq!(sysinfo("NEW_ID", ""), not_found);
+    assert_eq!(
+        sysinfo("NEW_ID", r#","uuid":"dXVpZC1h""#),
+        (200, "SYSINFO_UPDATED".to_owned())
+    );
+    let heartbeat = r#"{"id":"NEW_ID","modified_at":0,"uuid":"dXVpZC1h","ver":1005005}"#;
+    assert_eq!(
+        server.http("POST", "/api/heartbeat", None, heartbeat).0,
+        200
+    );
+
+    let rows: Vec<(String, String, bool)> =
+        sqlx::query_as("SELECT id, info, last_online > '2020-01-01' FROM peer ORDER BY id")
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+    let (new, old) = (&rows[0], &rows[1]);
+    assert_eq!(json(&new.1)["hostname"], "host-NEW_ID");
+    assert!(new.2, "the device that reports is online");
+    assert_eq!((old.1.as_str(), old.2), ("{}", false), "the former id");
+}
+
+/// With `RUST_LOG=debug` the log held the passwords, the tokens, the uuids of the devices and the address books.
+#[hbb_common::tokio::test(crate = "hbb_common::tokio")]
+async fn the_debug_log_holds_no_secret() {
+    let _lock = ONE_SERVER_AT_A_TIME
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let server = Server::start(&[], &[("RUST_LOG", "debug")]);
+    insert_devices(&server, &["PEER_A"]).await;
+    // not the default administrator: its password is public, and in the SQL of the migrations
+    let admin = login(&server, "admin", "Hello,world!", "ADMIN");
+    add_user(&server, &admin, "alice", false);
+    let body = r#"{"username":"alice","password":"pw-alice-123","id":"PEER_A","uuid":"dXVpZC1h"}"#;
+    let (status, answer) = server.http("POST", "/api/login", None, body);
+    assert_eq!(status, 200, "{answer}");
+    let token = json(&answer)["access_token"].as_str().unwrap().to_owned();
+    let device = r#"{"id":"PEER_A","uuid":"dXVpZC1h"}"#;
+    let post = |path: &str, body: &str| server.http("POST", path, Some(&token), body).0;
+    assert_eq!(post("/api/currentUser", device), 200);
+    assert_eq!(
+        post(
+            "/api/heartbeat",
+            r#"{"id":"PEER_A","modified_at":0,"uuid":"dXVpZC1h","ver":1}"#
+        ),
+        200
+    );
+    assert_eq!(post("/api/sysinfo", device), 200);
+    assert_eq!(
+        post(
+            "/api/ab",
+            r#"{"data":"{\"peers\":[{\"id\":\"1\",\"password\":\"ab-secret\"}]}"}"#
+        ),
+        200
+    );
+    server.http(
+        "POST",
+        "/api/oidc/auth",
+        Some(&token),
+        r#"{"op":"github","id":"PEER_A","uuid":"dXVpZC1h"}"#,
+    );
+    server.http(
+        "GET",
+        "/api/oidc/auth-query?code=oidc-secret&id=PEER_A&uuid=dXVpZC1h",
+        None,
+        "",
+    );
+    // a login without `uuid` is refused before the handler, by Rocket, which quotes the body
+    let incomplete = r#"{"username":"alice","password":"pw-alice-123","id":"PEER_A"}"#;
+    assert_eq!(server.http("POST", "/api/login", None, incomplete).0, 422);
+    assert_eq!(post("/api/logout", device), 200);
+
+    // the last request is in the log: so are the others
+    assert!(!server.log_lines("logout on the device", 1).is_empty());
+    let log = std::fs::read_to_string(server.dir.join("hbbs.log")).unwrap();
+    assert!(
+        log.contains("login: \"alice\""),
+        "the login itself is logged"
+    );
+    let uuid_bytes = format!("{:?}", b"uuid-a".to_vec());
+    for secret in [
+        "pw-alice-123",
+        &token,
+        "dXVpZC1h",
+        "uuid-a",
+        &uuid_bytes,
+        "ab-secret",
+        "oidc-secret",
+    ] {
+        let lines: Vec<_> = log.lines().filter(|l| l.contains(secret)).collect();
+        assert!(lines.is_empty(), "{secret:?} is in the log: {lines:#?}");
+    }
+}
+
+/// Registers a device through the WebSocket port with a forged `X-Real-IP`, and returns the address that hbbs stored.
+async fn address_registered_with_a_header(server: &Server, id: &str) -> String {
+    use hbb_common::futures::{SinkExt, StreamExt};
+    use tokio_tungstenite::tungstenite::{client::IntoClientRequest, Message as WsMessage};
+    let mut request = "ws://127.0.0.1:21118".into_client_request().unwrap();
+    request
+        .headers_mut()
+        .insert("X-Real-IP", "203.0.113.7".parse().unwrap());
+    let (mut ws, _) = tokio_tungstenite::connect_async(request).await.unwrap();
+    let mut msg = RendezvousMessage::new();
+    msg.set_register_pk(RegisterPk {
+        id: id.into(),
+        uuid: "uuid-ws".into(),
+        pk: "pk".into(),
+        ..Default::default()
+    });
+    ws.send(WsMessage::Binary(msg.write_to_bytes().unwrap()))
+        .await
+        .unwrap();
+    // the answer to the registration, after the messages of the key exchange if there are any
+    let _ = timeout(5_000, async {
+        while let Some(Ok(WsMessage::Binary(bytes))) = ws.next().await {
+            let answer = RendezvousMessage::parse_from_bytes(&bytes).unwrap();
+            if let Some(rendezvous_message::Union::RegisterPkResponse(r)) = answer.union {
+                assert_eq!(r.result, register_pk_response::Result::OK.into());
+                return;
+            }
+        }
+    })
+    .await;
+    let pool = insert_devices(server, &[]).await;
+    let info: String = sqlx::query_scalar("SELECT info FROM peer WHERE id = ?")
+        .bind(id)
+        .fetch_one(&pool)
+        .await
+        .expect("the device is registered");
+    json(&info)["ip"].as_str().unwrap().to_owned()
+}
+
+/// Any client could write `X-Real-IP` and choose its address, which protects the key of a device.
+#[hbb_common::tokio::test(crate = "hbb_common::tokio")]
+async fn the_address_in_a_header_is_only_read_from_a_trusted_proxy() {
+    let _lock = ONE_SERVER_AT_A_TIME
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    {
+        let server = Server::start(&[], &[]);
+        let ip = address_registered_with_a_header(&server, "DEVICE_WS").await;
+        assert!(ip.ends_with("127.0.0.1"), "{ip}");
+        assert_eq!(server.log_lines("TRUSTED_PROXIES", 1).len(), 1);
+    }
+    let server = Server::start(&[], &[("TRUSTED_PROXIES", "127.0.0.1")]);
+    let ip = address_registered_with_a_header(&server, "DEVICE_WS").await;
+    assert!(ip.ends_with("203.0.113.7"), "{ip}");
+}

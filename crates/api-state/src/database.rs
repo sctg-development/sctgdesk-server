@@ -659,86 +659,66 @@ impl Database {
         Ok(user_id)
     }
 
-    pub async fn update_systeminfo(&self, systeminfo: utils::SystemInfo) -> Option<()> {
-        let mut tx = self.pool.begin().await.unwrap();
-        let mut systeminfo = systeminfo;
-        let uuid = systeminfo.uuid.clone().unwrap();
-
-        let uuid_decoded = BASE64_STANDARD.decode(uuid);
-        if uuid_decoded.is_ok() {
-            let uuid_decoded = uuid_decoded.unwrap();
-            log::debug!(
-                "uuid_decoded: {:?} {:?}",
-                uuid_decoded,
-                String::from_utf8(uuid_decoded.clone())
-            );
-            // get old info (if any for keeping ip setted by hbbs)
-            let res = sqlx::query!(
-                r#"SELECT info as "info!: String" FROM peer WHERE uuid = ?"#,
-                uuid_decoded
-            )
-            .fetch_one(&mut *tx)
-            .await;
-            if res.is_err() {
-                log::debug!("peer select error: {:?}", res);
-                return None;
-            } else {
-                let res = res.unwrap();
-                let old_systeminfo: utils::SystemInfo =
-                    rocket::serde::json::from_str(&res.info).unwrap();
-                systeminfo.ip = old_systeminfo.ip.clone();
-            }
-            let systeminfo_string = rocket::serde::json::to_string(&systeminfo).unwrap();
-            log::debug!("systeminfo_string: {:?}", systeminfo_string);
-            let res = sqlx::query!(
-                r#"UPDATE peer SET info = ? WHERE uuid = ?"#,
-                systeminfo_string,
-                uuid_decoded
-            )
-            .execute(&mut *tx)
+    /// Stores what a device says about itself.
+    ///
+    /// The clients send no session with it, only their id and their uuid. Both have to match: the uuid is the only
+    /// secret of the two, but a machine keeps it when its id changes, and its former ids must not be updated.
+    ///
+    /// # Returns
+    /// `None` when no device has this id and this uuid.
+    pub async fn update_systeminfo(&self, mut systeminfo: utils::SystemInfo) -> Option<()> {
+        let id = systeminfo.id.clone()?;
+        let uuid = BASE64_STANDARD.decode(systeminfo.uuid.as_ref()?).ok()?;
+        let mut tx = self
+            .pool
+            .begin()
             .await
-            .ok()?
-            .rows_affected();
-            tx.commit().await.ok()?;
-            if res == 0 {
-                return None;
-            } else {
-                return Some(());
-            }
-        }
-        Some(())
+            .map_err(|e| log::error!("update_systeminfo: {}", e))
+            .ok()?;
+        let old = sqlx::query!(
+            r#"SELECT info as "info!: String" FROM peer WHERE uuid = ? AND id = ?"#,
+            uuid,
+            id
+        )
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(|e| log::error!("update_systeminfo: {}", e))
+        .ok()??;
+        // hbbs wrote the address, the device does not know it
+        systeminfo.ip = rocket::serde::json::from_str::<utils::SystemInfo>(&old.info)
+            .ok()
+            .and_then(|old| old.ip);
+        let info = rocket::serde::json::to_string(&systeminfo).ok()?;
+        sqlx::query!(
+            r#"UPDATE peer SET info = ? WHERE uuid = ? AND id = ?"#,
+            info,
+            uuid,
+            id
+        )
+        .execute(&mut *tx)
+        .await
+        .map_err(|e| log::error!("update_systeminfo: {}", e))
+        .ok()?;
+        tx.commit().await.ok()
     }
 
+    /// Records that a device is online. As in [`Self::update_systeminfo`], its id and its uuid both have to match.
+    ///
+    /// # Returns
+    /// `None` when no device has this id and this uuid.
     pub async fn update_heartbeat(&self, heartbeat: utils::HeartbeatRequest) -> Option<()> {
-        let uuid = heartbeat.uuid.clone();
-        let uuid_decoded = BASE64_STANDARD.decode(uuid);
-        if uuid_decoded.is_ok() {
-            let uuid_decoded = uuid_decoded.unwrap();
-            log::debug!(
-                "uuid_decoded: {:?} {:?}",
-                uuid_decoded,
-                String::from_utf8(uuid_decoded.clone())
-            );
-            let res = sqlx::query!(
-                r#"UPDATE peer SET last_online = current_timestamp WHERE uuid = ?"#,
-                uuid_decoded
-            )
-            .execute(&self.pool)
-            .await;
-            if res.is_err() {
-                log::debug!("update_heartbeat error: {:?}", res);
-                return None;
-            }
-            let res = res.unwrap().rows_affected();
-
-            if res == 0 {
-                return None;
-            } else {
-                log::debug!("update_heartbeat row affected: {:?}", res);
-                return Some(());
-            }
-        }
-        None
+        let uuid = BASE64_STANDARD.decode(&heartbeat.uuid).ok()?;
+        let updated = sqlx::query!(
+            r#"UPDATE peer SET last_online = current_timestamp WHERE uuid = ? AND id = ?"#,
+            uuid,
+            heartbeat.id
+        )
+        .execute(&self.pool)
+        .await
+        .map_err(|e| log::error!("update_heartbeat: {}", e))
+        .ok()?
+        .rows_affected();
+        (updated > 0).then_some(())
     }
 
     /// Finds, or creates, the local account of a person who signed in with a provider.
@@ -973,7 +953,6 @@ impl Database {
         let mut ab_peers = Vec::new();
         for row in res {
             let ab_peer: AbPeer = rocket::serde::json::from_str(&row.info).unwrap();
-            log::debug!("ab_peer: {:?}", ab_peer);
             ab_peers.push(ab_peer);
         }
         Some(ab_peers)
