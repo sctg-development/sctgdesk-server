@@ -113,6 +113,26 @@ console and the web client through a reverse proxy on 443 (next section). Direct
 
 Check from another machine: `rustdesk-utils doctor <your server>`.
 
+## Relay only the sessions of `hbbs`
+
+By default `hbbr` joins any two connections that show the public key and the same session number, whether `hbbs` knows
+the session or not. With `RELAY_APPROVAL=Y` (or `--relay-approval`) on **both** servers, `hbbs` approves a session when
+it forwards it between a controller and a device, and `hbbr` refuses the others. The clients need no change.
+
+- **Set it on `hbbs` first**, then on `hbbr`: a relay that expects approvals and gets none refuses every session. An
+  `hbbr` without the option ignores them.
+- Both servers need **the same key pair**: start `hbbr` with `-k _` or `-k <public key>`; `hbbs` needs the private half,
+  in its data directory. `-k <private key>` works on both too. A server without a usable key does not start.
+- `hbbs` sends the approvals to every relay of `-r` / `RELAY`, on its TCP port (21117), or to its own machine without
+  that option. A relay that is only set in the clients gets none and refuses them. In containers, set `RELAY` to a name
+  that `hbbs` can reach too.
+- The clocks of the two servers may differ by up to 2 minutes.
+- What an approval is worth depends on whom `hbbs` serves. Without `--logged-in-only`, anybody with the public key can
+  ask for a session with a registered device. Use the two options together **to keep strangers off your relay**: `hbbs`
+  then approves nothing for a client that is not logged in.
+- To check it, connect to a device through the relay, then look in the log of `hbbr`: it says `RELAY_APPROVAL=Y` at the
+  start, and "not approved by hbbs" for each session it refuses.
+
 ## TLS reverse proxy
 
 The embedded API server speaks plain HTTP and has no protection against abuse. Browsers need **TLS** for the web
@@ -400,6 +420,7 @@ with a released official client.
 |---|---|
 | clients say "key mismatch" or never connect | the key in the client is not the content of `id_ed25519.pub`; `hbbs` and `hbbr` use different keys or `-k` values |
 | only the relayed connection works | UDP 21116 is not open, or `ALWAYS_USE_RELAY=Y` |
+| `hbbr` logs "not approved by hbbs" | `RELAY_APPROVAL` is set on `hbbr` only, or the approval did not arrive: see the log of `hbbs`, and that of `hbbr` for a refused one (another key, clocks) |
 | "You have not logged in." | the client has no token: it must log in (a web client needs the account of the API server of its own build) |
 | "Your session expired." | the token is unknown to the API server: log in again; check that `--api-port` matches the API |
 | "Change ID" answers "Not available" or "Unknown error" | "Not available": the new id is taken. "Unknown error": `hbbs` did not recognise the device, see [When a device changes its id](#when-a-device-changes-its-id) |
