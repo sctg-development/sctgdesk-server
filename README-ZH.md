@@ -11,70 +11,72 @@
 
 # SCTGDesk
 
-[![Docker Pulls](https://img.shields.io/docker/pulls/sctg/sctgdesk-server)](https://hub.docker.com/r/sctg/sctgdesk-server)，由静态 musl 二进制文件构建（无库依赖）。他们
-取代前者[![GitHub stars](https://img.shields.io/github/stars/sctg-development/sctgdesk-server?style=flat)](https://github.com/sctg-development/sctgdesk-server/stargazers)包裹。[![CI](https://github.com/sctg-development/sctgdesk-server/actions/workflows/ci.yml/badge.svg)](https://github.com/sctg-development/sctgdesk-server/actions/workflows/ci.yml)来自已签名的存储库[![Sponsor](https://img.shields.io/badge/sponsor-sctg--development-ea4aaa?logo=githubsponsors)](https://github.com/sponsors/sctg-development)
+[![Docker Pulls](https://img.shields.io/docker/pulls/sctg/sctgdesk-server)](https://hub.docker.com/r/sctg/sctgdesk-server)
+[![GitHub stars](https://img.shields.io/github/stars/sctg-development/sctgdesk-server?style=flat)](https://github.com/sctg-development/sctgdesk-server/stargazers)
+[![CI](https://github.com/sctg-development/sctgdesk-server/actions/workflows/ci.yml/badge.svg)](https://github.com/sctg-development/sctgdesk-server/actions/workflows/ci.yml)
+[![Sponsor](https://img.shields.io/badge/sponsor-sctg--development-ea4aaa?logo=githubsponsors)](https://github.com/sponsors/sctg-development)
 
-**（系统更新）：**
+**A complete self-hosted remote-desktop server: the RustDesk server, plus the REST API, web console, web client and
+packages for Linux, OpenWrt, Windows and macOS that the open-source upstream does not ship.**
 
-或者从某个版本的文件中：[在空数据目录上首次安装时，会以随机密钥对启动这两个服务;选项会进入](https://github.com/rustdesk/rustdesk)以及**（参见**部署指南
+SCTGDesk is a self-hosted remote-desktop server, with its own clients, derived from
+[RustDesk](https://github.com/rustdesk/rustdesk). It is free software under the **AGPL-3.0**.
 
-> **，这也解释了
-> 从前者迁移**套餐：
+> **SCTGDesk is an independent project. It is not affiliated with, endorsed by or sponsored by the RustDesk project
+> or Purslane Ltd.** "RustDesk" is the name of that project; it is used here only to say what this software is
+> derived from and compatible with.
 
-不要清除它们`sctgdesk-api-server`).升级会重新启动服务
-正在运行的。数据已输入`sctgdesk`，在
+This repository is the whole project: the server, the API server, the web console and the client overlay. It replaces
+the former repositories `sctgdesk-api-server` and `sctgdesk`, which are archived.
 
-> **;这些单元以根目录运行。**存储库和签名键的描述如下[软件包存储库](https://github.com/sctg-development/sctgdesk-server/discussions).[OpenWrt](ADOPTERS.md)适用于 OpenWrt 25.12 及更高版本（[），在x86\_64、ARM（aarch64、armv7）和MIPS（](#support-sctgdesk)对于 ath79，
+> **Using SCTGDesk? Tell us.** The image has been pulled more than 100,000 times, but we hear from very few of you.
+> A star, a line in [Discussions](https://github.com/sctg-development/sctgdesk-server/discussions) or an entry in
+> [ADOPTERS.md](ADOPTERS.md) takes a minute and tells us the work is useful.
+> If your team depends on it, please read [Support SCTGDesk](#support-sctgdesk).
 
-## 对于&#xA;RAMIPS）路由器：
+## What you get
 
-*   每个项目都是`hbbs`使用 UCI 配置的服务 （`hbbr`).`rustdesk-utils`MIPS 上大约有 13 MB（构建）
-    其他架构则为33 MB：除非闪存有空间，否则将其及其数据放在USB磁盘或
-    extroot;
-*   是 3 MB。该**构建在两台真实的 ath79 路由器（QCA9558 和 QCA956X）上进行了测试;另一台
-    这些架构仅在 QEMU 或其他硬件上运行。较早的 OpenWrt 版本及其他
-    架构可以使用某个版本的静态二进制文件。详情：**软件包存储库**.**二进制文件（Linux、Windows、macOS）
-*   该**发行**页面还包含压缩包`hbbs`,
-*   以及**适用于 Windows（amd64、arm64）和 macOS（Intel、Apple Silicon），配有**文件。
-    解压后，从数据应存放的目录运行它们（参见
-*   首次运行**).**On
-*   窗户`--logged-in-only`它们可以通过以下方式安装
-*   并作为服务运行
-    (**，创建于**）：参见`client/`在 Windows 上**.**Windows 可执行文件通过代码签名，且免费，由以下方式进行
+*   The RustDesk server: `hbbs` (ID and rendezvous server) and `hbbr` (relay), plus `rustdesk-utils` (key pairs,
+    connectivity check). Compatible with the official RustDesk clients.
+*   The server side of the **encrypted TCP and WebSocket connection** (key exchange versions 0 and 1), which the
+    open-source upstream server does not implement. This is what makes the **web client** work.
+*   A **REST API** embedded in `hbbs`, compatible with the clients: login (password, OpenID Connect / OAuth2:
+    GitHub, Dex or any standard OAuth2 provider), sessions that survive a restart, personal and shared address books (per user and
+    per group, read-only / read-write / admin), users and groups, software-update endpoints.
+*   A **web console** to manage all of that, and interactive API documentation.
+*   A **connection history** with a note on each connection (what was done), searchable and exportable to CSV, filled by the RustDesk clients.
+*   An option to refuse unauthenticated control (`--logged-in-only`).
+*   A **client** (`client/`): upstream RustDesk plus a small overlay, branded at build time with your name, servers and
+    key; and a **web client**.
 
-## SignPath.io
+## One server, every platform
 
-凭证书
-该
+The same server runs on a data-centre machine, a Windows server, a Mac, a Raspberry Pi or a router, from the same
+release, with the formats each platform expects:
 
-SignPath 基金会**.参见**代码签名`deb`.`rpm`Docker**图片发布于**Docker hub**作为**.
-另存为**替换**附上您的服务器地址：**对于 SELinux，请附加**到卷中，或使用**.没有`apk`直接点对点
-连接无法正常工作（所有设备都经过继电器）。舵手图已在内**（待重构）以及
-示例在`procd`.**移植版本**|端口 |协议 |使用 |目的 |
-|---|---|---|---|
-|21114 |TCP |**|REST API、Web 控制台、API 文档（**) |
-|21115 |TCP |**|NAT类型测试 |
-|21116 |TCP +**UDP`sc.exe`|**|ID / 会合 |
-|21117 |TCP |**|中继 |
-|21118 |TCP |
+| Platform | Architectures | How to get it |
+|---|---|---|
+| **Linux** | amd64, arm64, armv7 (armhf) | `deb` and `rpm` packages, **signed apt and dnf repositories**, static binaries, Docker image (amd64, arm64) |
+| **OpenWrt** 25.12+ | x86\_64, aarch64, armv7, **MIPS big endian** (ath79) and **MIPS little endian** (ramips) | **signed `apk` repository**, with a `procd` service and UCI configuration |
+| **Windows** | amd64, arm64 | zip, **winget**, and **native Windows services** (`sc.exe`) |
+| **macOS** | Intel, Apple Silicon | zip |
 
-|WebSocket（网页客户端）|
-|21119 |TCP |**|WebSocket（网页客户端）|**在防火墙上打开它们。API 和 WebSocket 端口应位于互联网上的 TLS 反向代理后面：参见
-该
+Every Linux and OpenWrt binary is **static** (musl): no library to install, the same file on any distribution.
 
-部署指南
+Compatibility comes first: the server must keep working with official RustDesk clients, and our changes to upstream
+files are kept small so that new upstream releases can be merged.
 
-## .
+## Install
 
-首次运行**以及**将他们的数据（密钥对、SQLite 数据库）保存在
+Pick one. Whatever you choose, you need a **key pair** and the ports below.
 
-### 当前目录
+### Linux packages (deb, rpm) and package repositories
 
-.`sctgdesk-server-hbbs`首次起跑`sctgdesk-server-hbbr`创造`sctgdesk-server-utils`（秘密） 以及**（**公钥**，你会给
-你的客户）。要自己制作密钥对，或检查其中一个：**要拒绝没有密钥的客户端，请以以下方式启动两台服务器**（或**).检查一下
-服务器在所有端口上响应如下：`armhf`.`.deb`默认管理员。`.rpm`网页控制台位于`rustdesk-server-*` packages.
+Each release has `sctgdesk-server-hbbs`, `sctgdesk-server-hbbr` and `sctgdesk-server-utils` for **amd64**, **arm64** and
+**armv7** (32-bit ARM, `armhf`), as `.deb` and `.rpm`, built from static musl binaries (no library dependency). They
+replace the former `rustdesk-server-*` packages.
 
-**|本 README 和文档网站上的标志和链接，以及对你问题的优先关注 |**在 GitHub 上成为赞助商
+**From the signed repositories** (updates with the system):
 
 ```bash
 # Debian, Ubuntu
@@ -88,21 +90,25 @@ sudo apt update && sudo apt install sctgdesk-server-hbbs sctgdesk-server-hbbr
 sudo dnf install sctgdesk-server-hbbs sctgdesk-server-hbbr
 ```
 
-**没钱？你还能帮忙。**
+**Or from the files of a release:**
 
 ```bash
 sudo apt install ./sctgdesk-server-hbbs_*_amd64.deb ./sctgdesk-server-hbbr_*_amd64.deb ./sctgdesk-server-utils_*_amd64.deb
 # or: sudo dnf install ./sctgdesk-server-*.rpm
 ```
 
-给仓库加星标：别人是怎么找到这个项目的。`/etc/default/sctgdesk-hbbs`告诉我们你是如何用它的`-hbbr`讨论[或](docs/deployment.md)ADOPTERS.md`rustdesk-server-*`（公司名称为可选）。**报告日志中的错误，测试预发布版本，改进文档或翻译。**为尚未涵盖的发行包打包 SCTGDesk。`/var/lib/rustdesk-server`赞助商`/var/log/rustdesk-server`感谢所有支持本项目的人，尤其是
+A first install on an empty data directory starts both services with a random key pair; options go in
+`/etc/default/sctgdesk-hbbs` and `-hbbr` (see [the deployment guide](docs/deployment.md), which also explains the
+migration from the former `rustdesk-server-*` packages: **do not purge them**). An upgrade restarts the services
+that were running. Data is in `/var/lib/rustdesk-server`, logs in
+`/var/log/rustdesk-server`; the units run as root.
 
-@KardelSniper[，我们的第一位赞助商。](docs/repositories.md)自己动手建造
+The repositories and the signing keys are described in [Package repositories](docs/repositories.md).
 
-### 你需要一个 Rust 工具链，网页控制台需要 Node.js 20。
+### OpenWrt
 
-布景`apk`无需Node.js即可构建（此时控制台只是占位符）。该`mips_24kc`开发者手册`mipsel_24kc`涵盖构建、测试、定制服务器及
-客户端构建、打包、发布以及与上游的同步。
+For OpenWrt 25.12 and later (`apk`), on x86\_64, ARM (aarch64, armv7) and MIPS (`mips_24kc` for ath79, `mipsel_24kc` for
+ramips) routers:
 
 ```sh
 wget -O /etc/apk/keys/sctgdesk.rsa.pub https://sctg-development.github.io/sctgdesk-server/apk/sctgdesk.rsa.pub
@@ -111,27 +117,28 @@ echo "https://sctg-development.github.io/sctgdesk-server/apk/$DISTRIB_ARCH/APKIN
 apk update && apk add sctgdesk-server-hbbs sctgdesk-server-hbbr
 ```
 
-截图`procd`Web控制台`/etc/config/sctgdesk-hbbs`API 文档`hbbs`在客户端中`hbbr`安全性`mips_24kc`嵌入式 API 服务器没有受到防止滥用保护：在前面放置一个 TLS 反向代理（HAProxy、NGINX、Caddy 等）
-以及 WebSocket 端口的[部署指南](docs/repositories.md).
+Each program is a `procd` service configured with UCI (`/etc/config/sctgdesk-hbbs`). `hbbs` is about 13 MB on MIPS (built
+for size) and 33 MB on the other architectures: unless the flash has room, put it, and its data, on a USB disk or an
+extroot; `hbbr` is 3 MB. The `mips_24kc` build was tested on two real ath79 routers (QCA9558 and QCA956X); the other
+architectures were run under QEMU or on other hardware only. Older OpenWrt releases and other
+architectures can use the static binaries of a release. Details: [Package repositories](docs/repositories.md).
 
-### 更改默认管理员密码，保留
+### Binaries (Linux, Windows, macOS)
 
-秘密并备份：改变它会让每个客户都拒绝
-你的服务器。[报告中描述的漏洞](https://github.com/sctg-development/sctgdesk-server/releases)SECURITY.md`hbbs`.`hbbr`代码签名`rustdesk-utils`为各版本的 Windows 可执行文件提供免费代码签名`SHA256SUMS-*`SignPath.io[，其中
-来自](#first-run)SignPath 基金会
+The [releases](https://github.com/sctg-development/sctgdesk-server/releases) page also has zip archives with `hbbs`,
+`hbbr` and `rustdesk-utils` for Windows (amd64, arm64) and macOS (Intel, Apple Silicon), with `SHA256SUMS-*` files.
+Unpack, then run them from the directory where the data should live (see [First run](#first-run)).
 
-.感谢 SignPath 对开源的支持
-使用该服务的项目：签署程序显示其发布者，并允许Windows（SmartScreen）和杀毒软件
-检查它在构建后没有被修改。**这些文件由 GitHub Actions 工作流从该仓库源构建（**），然后
-从同一运行发送到 SignPath：SignPath 检查这些文件是否来自此存储库。`winget install SCTG.SCTGDeskServer --scope machine`macOS 程序会以维护者的 Apple 开发者 ID 签名并公证。`hbbs.exe --windows-service`在运行下载的二进制文件前，请检查每次发布时发布的 SHA-256 总数。`sc.exe`许可证与源代码[SCTGDesk 通过](docs/windows.md)GNU Affero 通用公共许可证 v3
+On **Windows** they can be installed with `winget install SCTG.SCTGDeskServer --scope machine` and run as services
+(`hbbs.exe --windows-service`, created with `sc.exe`): see [On Windows](docs/windows.md).
 
-.每个版本的源代码
-位于该版本的标签中。如果你修改此软件并允许其他人使用，则
-网络，许可条款第13条要求你向他们提供修改版本的相应源代码。[贡献](https://signpath.io)开发者手册[·](https://signpath.org)CONTRIBUTING.md[·](#code-signing)CODE_OF_CONDUCT.md
+The Windows executables are code-signed, free of charge, by [SignPath.io](https://signpath.io) with a certificate from
+the [SignPath Foundation](https://signpath.org). See [Code signing](#code-signing).
 
-### ·
+### Docker
 
-SECURITY.md[.对于一般的自托管问题，](https://hub.docker.com/r/sctg/sctgdesk-server/)RustDesk 文档`sctg/sctgdesk-server`同样适用。`docker-compose.yml`如果你喜欢这部作品，考虑给它一颗星，或者`sctgdesk.example.com`赞助
+Images are published on [Docker hub](https://hub.docker.com/r/sctg/sctgdesk-server/) as `sctg/sctgdesk-server`.
+Save as `docker-compose.yml`, replacing `sctgdesk.example.com` with the address of your server:
 
 ```yaml
 networks:
@@ -175,7 +182,7 @@ services:
 mkdir -p data && docker compose up -d
 ```
 
-.`:z` to the volume, or use `--security-opt label=disable`. Without `--net=host` direct peer-to-peer
+For SELinux, append `:z` to the volume, or use `--security-opt label=disable`. Without `--net=host` direct peer-to-peer
 connections cannot work (everything goes through the relay). A Helm chart is in `deploy/helm` (to be refactored) and
 an example manifest in `kubernetes/`.
 
@@ -228,6 +235,7 @@ file.
 | ALWAYS_USE_RELAY | hbbs | if set to **"Y"** disallows direct peer connection |
 | DB_URL | hbbs | path of the SQLite database (default `./db_v2.sqlite3`) |
 | LOGGED_IN_ONLY | hbbs | if set to **"Y"** only logged-in users can control a peer (same as `--logged-in-only`) |
+| ONLINE_LOGGED_IN_ONLY | hbbs | if set to **"Y"** only the addresses of logged-in users are told which devices are online (same as `--online-logged-in-only`); off by default, see [the deployment guide](docs/deployment.md#only-logged-in-users-see-who-is-online) |
 | ALLOW_REMOTE_BACKUP | hbbs | if set to **"Y"**, an administrator can download a backup (database, key pair, configuration) with `GET /api/backup` or from the console (same as `--allow-remote-backup`); off by default, see [the deployment guide](docs/deployment.md#download-a-backup) |
 | REQUIRE_KX_V1 | hbbs | if set to **"Y"** refuses clients that use the legacy (version 0) TCP key exchange (same as `--require-kx-v1`) |
 | DOWNGRADE_START_CHECK | hbbr | delay (in seconds) before downgrade check |
