@@ -1,3 +1,13 @@
+rustdesk-server (1.1.16-sctg.19) UNRELEASED; urgency=medium
+
+  * hbbs, hbbr: new option --relay-approval (RELAY_APPROVAL=Y), off by default. hbbr then only relays the sessions that hbbs forwarded; before, anybody with the public key could use it. Set it on hbbs first, then on hbbr. Thanks to @manueldeprada.
+  * hbbs: new option --online-logged-in-only (ONLINE_LOGGED_IN_ONLY=Y), off by default. Only the addresses of logged-in users are told which devices are online. Thanks to @manueldeprada.
+  * hbbs: devices with "Use WebSocket" or "Disable UDP" can be reached. With more than a few of them behind a reverse proxy, TRUSTED_PROXIES is needed. Thanks to @manueldeprada.
+  * hbbs: "Change ID" in the client works, and the device keeps its record. Thanks to @manueldeprada.
+  * hbbr: two ends of a session that arrive at the same moment are paired. Thanks to @manueldeprada.
+  * web client: shows which devices are online, asks before connecting to the id of a link, shows the login first when hbbs requires it, and closes its waiting dialog on logout. Thanks to @manueldeprada.
+  * web console: Russian translation, thanks to @Aitamij; the messages about deleting a group are translated.
+
 rustdesk-server (1.1.16-sctg.18) UNRELEASED; urgency=high
 
   * security (GHSA-rhg3-qx3m-8746): passwords, tokens, sign-in codes, uuids of devices and address books were written in the logs, some of them at the default level. Restrict or delete the old logs. Thanks to @noakky for the report.
