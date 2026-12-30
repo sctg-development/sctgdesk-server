@@ -229,6 +229,7 @@ Public :**Modifiez-le dès la première connexion**.
 | LOGGED_IN_ONLY | hbbs | si réglé sur**« Y »**seuls les utilisateurs connectés peuvent contrôler un pair (identique à`--logged-in-only`) |
 | ONLINE_LOGGED_IN_ONLY | hbbs | si réglé sur**« Y »**seules les adresses des utilisateurs connectés sont informées de quels appareils sont en ligne (identique à`--online-logged-in-only`); désactivé par défaut, voir[le guide de déploiement](docs/deployment.md#only-logged-in-users-see-who-is-online)|
 | ALLOW_REMOTE_BACKUP | hbbs | si réglé sur**« Y »**, un administrateur peut télécharger une sauvegarde (base de données, paire de clés, configuration) avec`GET /api/backup`ou depuis la console (identique à`--allow-remote-backup`); désactivé par défaut, voir[le guide de déploiement](docs/deployment.md#download-a-backup)|
+| RELAY_APPROVAL | hbbs, hbbr | si réglé sur**« Y »**sur les deux,`hbbr`ne relaie que les sessions qui`hbbs`transféré (identique à`--relay-approval`); désactivé par défaut, voir[le guide de déploiement](docs/deployment.md#relay-only-the-sessions-of-hbbs)|
 | REQUIRE_KX_V1 | hbbs | si défini sur**« Y »**refuse les clients utilisant l’ancien échange de clés TCP (version 0) (identique à`--require-kx-v1`) |
 | DOWNGRADE_START_CHECK | hbbr | Vérification du délai (en secondes) avant la rétrogradation |
 | DOWNGRADE_THRESHOLD | hbbr | seuil de contrôle de rétrogradation (bit/ms) |

@@ -71,9 +71,9 @@ Kies er één. Wat je ook kiest, je hebt een**Sleutelpaar**en de poorten daarond
 ### Linux-pakketten (deb, rpm) en pakketrepositories
 
 Elke release heeft`sctgdesk-server-hbbs`,`sctgdesk-server-hbbr`en`sctgdesk-server-utils`voor**amd64**,**arm64**en**armv7**(32-bit ARM,`armhf`), als`.deb`en`.rpm`, built from static musl binaries (no library dependency). They
-replace the former `rustdesk-server-*` packages.
+replace the former `rustdesk-server-*`en de API-documentatie op
 
-**From the signed repositories** (updates with the system):
+**. Een nieuwe database heeft de gebruiker**met het wachtwoord
 
 ```bash
 # Debian, Ubuntu
@@ -87,25 +87,25 @@ sudo apt update && sudo apt install sctgdesk-server-hbbs sctgdesk-server-hbbr
 sudo dnf install sctgdesk-server-hbbs sctgdesk-server-hbbr
 ```
 
-**Or from the files of a release:**
+**, wat is
+Publiek:**
 
 ```bash
 sudo apt install ./sctgdesk-server-hbbs_*_amd64.deb ./sctgdesk-server-hbbr_*_amd64.deb ./sctgdesk-server-utils_*_amd64.deb
 # or: sudo dnf install ./sctgdesk-server-*.rpm
 ```
 
-A first install on an empty data directory starts both services with a random key pair; options go in
-`/etc/default/sctgdesk-hbbs` and `-hbbr` (see [the deployment guide](docs/deployment.md), which also explains the
-migration from the former `rustdesk-server-*` packages: **do not purge them**). An upgrade restarts the services
-that were running. Data is in `/var/lib/rustdesk-server`, logs in
-`/var/log/rustdesk-server`; the units run as root.
+wijzig het bij de eerste aanmelding`/etc/default/sctgdesk-hbbs`.`-hbbr`Configuratie[en](docs/deployment.md)Opties kiezen op de opdrachtregel (`rustdesk-server-*`) en vanuit omgevingsvariabelen, of een**Bestand.**| variabele | binair | beschrijving |
+| --- | --- | --- |
+| ALWAYS_USE_RELAY | hbbs | indien ingesteld op`/var/lib/rustdesk-server`"Y"`/var/log/rustdesk-server`Directe peerverbinding wordt niet toegestaan |
+| DB_URL | hbbs | pad van de SQLite-database (standaard
 
-The repositories and the signing keys are described in [Package repositories](docs/repositories.md).
+) |
+| LOGGED_IN_ONLY | HBBS | indien ingesteld op["Y"](docs/repositories.md)alleen ingelogde gebruikers kunnen een peer bedienen (hetzelfde als
 
-### OpenWrt
+### ) |&#xA;| ONLINE_LOGGED_IN_ONLY | HBBS | als ingesteld op
 
-For OpenWrt 25.12 and later (`apk`), on x86\_64, ARM (aarch64, armv7) and MIPS (`mips_24kc` for ath79, `mipsel_24kc` for
-ramips) routers:
+"Y"`apk`alleen de adressen van ingelogde gebruikers krijgen te horen welke apparaten online zijn (hetzelfde als`mips_24kc`); standaard uit, zie`mipsel_24kc`De Implementatiegids
 
 ```sh
 wget -O /etc/apk/keys/sctgdesk.rsa.pub https://sctg-development.github.io/sctgdesk-server/apk/sctgdesk.rsa.pub
@@ -114,28 +114,38 @@ echo "https://sctg-development.github.io/sctgdesk-server/apk/$DISTRIB_ARCH/APKIN
 apk update && apk add sctgdesk-server-hbbs sctgdesk-server-hbbr
 ```
 
-Each program is a `procd` service configured with UCI (`/etc/config/sctgdesk-hbbs`). `hbbs` is about 13 MB on MIPS (built
-for size) and 33 MB on the other architectures: unless the flash has room, put it, and its data, on a USB disk or an
-extroot; `hbbr` is 3 MB. The `mips_24kc` build was tested on two real ath79 routers (QCA9558 and QCA956X); the other
-architectures were run under QEMU or on other hardware only. Older OpenWrt releases and other
-architectures can use the static binaries of a release. Details: [Package repositories](docs/repositories.md).
+|
+| ALLOW_REMOTE_BACKUP | hbbs | indien ingesteld op`procd`"Y"`/etc/config/sctgdesk-hbbs`, een beheerder kan een back-up downloaden (database, sleutelpaar, configuratie) met`hbbs`of vanaf de console (hetzelfde als`hbbr`); standaard uit, zie`mips_24kc`De Implementatiegids[|
+| RELAY_APPROVAL | hbbs, hbbr | indien ingesteld op](docs/repositories.md)"Y"
 
-### Binaries (Linux, Windows, macOS)
+### op beide,
 
-The [releases](https://github.com/sctg-development/sctgdesk-server/releases) page also has zip archives with `hbbs`,
-`hbbr` and `rustdesk-utils` for Windows (amd64, arm64) and macOS (Intel, Apple Silicon), with `SHA256SUMS-*` files.
-Unpack, then run them from the directory where the data should live (see [First run](#first-run)).
+Geeft alleen de sessies door die[doorgestuurd (hetzelfde als](https://github.com/sctg-development/sctgdesk-server/releases)); standaard uit, zie`hbbs`De Implementatiegids`hbbr`|
+| REQUIRE_KX_V1 | HBBS | indien ingesteld op`rustdesk-utils`"Y"`SHA256SUMS-*`weigert clients die de legacy (versie 0) TCP-sleuteluitwisseling gebruiken (hetzelfde als[) |
+| DOWNGRADE_START_CHECK | HBR | vertraging (in seconden) vóór downgrade-controle |
+| DOWNGRADE_THRESHOLD | HBBR | Drempel voor downgrade check (bit/ms) |
+| KEY | hbbs/hbbr | als ingesteld dwing je het gebruik van een specifieke sleutel af, als ingesteld op](#first-run)"\_"
 
-On **Windows** they can be installed with `winget install SCTG.SCTGDeskServer --scope machine` and run as services
-(`hbbs.exe --windows-service`, created with `sc.exe`): see [On Windows](docs/windows.md).
+het gebruik van willekeurige toets afdwingen |
+| LIMIT_SPEED | HBBR | snelheidslimiet (in Mb/s) |
+| OAUTH2\_CONFIG_FILE | hbbs | pad van het OAuth2 / OpenID Connect-providerbestand (**) |
+| OAUTH2\_CREATE_USER | HBBS | indien ingesteld op**"1"`winget install SCTG.SCTGDeskServer --scope machine`Een gebruiker aanmaken bij de eerste login met een provider |
+| PORT | HBBS/HBBR | Luisterpoort (21116 voor HBBS - 21117 voor HBBR) |
+| HEALTH_PORT | hbbr | indien ingesteld, antwoordt HBBR`hbbs.exe --windows-service`en`sc.exe`(HTTP) op deze poort; standaard uit |
+| RELAY | HBBS | IP-adres/DNS-naam van de machines waarop HBR draait (gescheiden door komma) |
+| LOG_FORMAT | HBBS, HBB |["JSON"](docs/windows.md): één JSON-object per loglijn (
 
-The Windows executables are code-signed, free of charge, by [SignPath.io](https://signpath.io) with a certificate from
-the [SignPath Foundation](https://signpath.org). See [Code signing](#code-signing).
+,[,](https://signpath.io),[,](https://signpath.org),[); Standaard: tekst |
+| RUST_LOG | alles | debugniveau instellen (fout|waarschuwing|info|debug|trace) |
+| ROCKET_SECRET_KEY | hbbs | sleutel die de cookies van de API-server ondertekent (base64, 64 bytes). Standaard: gegenereerd bij de eerste start in](#code-signing)naast de database |
+| TRUSTED_PROXIES | HBBS, HBBR | adressen of netwerken (gescheiden door komma) van de omgekeerde proxy's waarvan
 
-### Docker
+### en
 
-Images are published on [Docker hub](https://hub.docker.com/r/sctg/sctgdesk-server/) as `sctg/sctgdesk-server`.
-Save as `docker-compose.yml`, replacing `sctgdesk.example.com` with the address of your server:
+worden geloofd op de WebSocket-poorten; standaard: geen, zie[De Implementatiegids](https://hub.docker.com/r/sctg/sctgdesk-server/)|
+| S3CONFIG_FILE | hbbs | pad van het software-updatebestand (`sctg/sctgdesk-server`) |
+| SINGLE_BANDWIDTH | HBBR | maximale bandbreedte voor één enkele verbinding (in Mb/s) |
+| TOTAL_BANDWIDTH | HBBR | maximale totale bandbreedte (in Mb/s) |`docker-compose.yml`Alleen ingelogde gebruikers kunnen het bedienen`sctgdesk.example.com`(of
 
 ```yaml
 networks:
@@ -179,27 +189,26 @@ services:
 mkdir -p data && docker compose up -d
 ```
 
-For SELinux, append `:z` to the volume, or use `--security-opt label=disable`. Without `--net=host` direct peer-to-peer
-connections cannot work (everything goes through the relay). A Helm chart is in `deploy/helm` (to be refactored) and
-an example manifest in `kubernetes/`.
+) maakt`:z`vraag de API-server of het token van de client een live is
+sessie voordat het twee peers verbindt. Iedereen kan zijn apparaat nog steeds registreren, maar niemand kan een apparaat bedienen
+zonder in te loggen. Een client die niet is ingelogd ziet "De verbinding is niet toegestaan. U bent niet ingelogd."; één
+wiens sessie eindigde toont "Uw sessie is verlopen."`--security-opt label=disable`Log in met GitHub, Dex of een andere OAuth2-provider`--net=host`Kopieer`deploy/helm`en vul de aanbieders in die u gebruikt (elk heeft een aanvraag nodig die geregistreerd is bij de aanbieder, wiens aanbieder
+callback is uw API-server). De aanbiedertypes die kunnen inloggen zijn`kubernetes/`,
 
-### Ports
+### en het generieke
 
-| Port | Protocol | Used by | Purpose |
-|---|---|---|---|
-| 21114 | TCP | `hbbs` | REST API, web console, API documentation (`--api-port`) |
-| 21115 | TCP | `hbbs` | NAT type test |
-| 21116 | TCP + **UDP** | `hbbs` | ID / rendezvous |
-| 21117 | TCP | `hbbr` | relay |
-| 21118 | TCP | `hbbs` | WebSocket (web client) |
-| 21119 | TCP | `hbbr` | WebSocket (web client) |
+(any
+standaard OAuth2 / OpenID Connect-provider: u geeft de adressen op). De webconsole controleert een bestand tegen het echte
+provider voordat je het opslaat. Stel dan in`hbbs`, en`--api-port`om de
+gebruiker bij de eerste inlog. Zie de`hbbs`Implementatiegids**.**Wijziging doorbreken na 1.1.16-sctg.14:`hbbs`provideraccounts worden nu gekoppeld aan console-accounts via geverifieerde e-mail
+adres in plaats van naam.`hbbr`Controleer uw accounts voordat u upgrade`hbbs`.`hbbr`Updates van de client
 
-Open them on your firewall. The API and WebSocket ports should be behind a TLS reverse proxy on the Internet: see
-the [deployment guide](docs/deployment.md).
+De clients kunnen op uw API-server naar nieuwe versies zoeken in plaats van op GitHub: dat antwoordt[(de controle van huidige RustDesk-clients) en](docs/deployment.md). 
+De nieuwste versie en de downloadlinks worden voorgelezen vanaf
 
-## First run
+## (S3-compatibele opslag), zie
 
-`hbbs` and `hbbr` keep their data (key pair, SQLite database) in the **current directory**.
+`hbbs`de REST API`hbbr`.**Klanten**Officiële RustDesk-clients
 
 ```bash
 mkdir -p /var/lib/sctgdesk && cd /var/lib/sctgdesk
@@ -207,19 +216,22 @@ hbbr &
 hbbs -r relay.example.com &
 ```
 
-On the first start `hbbs` creates `id_ed25519` (secret) and `id_ed25519.pub` (the **public key**, which you give to
-your clients). To make a key pair yourself, or to check one:
+Werk samen met deze server: geef ze je server en je publieke sleutel.`hbbs`De SCTGDesk-client`id_ed25519`is upstream RustDesk plus onze overlay (naam, iconen, standaardservers en sleutel). Jij bouwt het
+Voor uw eigen servers, zie`id_ed25519.pub`aangepaste builds**. De**webclient
 
 ```bash
 rustdesk-utils genkeypair
 rustdesk-utils validatekeypair <public key> <secret key>
 ```
 
-To refuse clients that do not have the key, start both servers with `-k <key>` (or `KEY=<key>`). Check that a
-server answers on all its ports with `rustdesk-utils doctor <server>`.
+is gebouwd uit
+Dezelfde overlay.`-k <key>`Ondersteuning van SCTGDesk`KEY=<key>`SCTGDesk is gratis en blijft gratis. Het wordt ook onderhouden door een heel klein team in zijn vrije tijd, en het is eenvoudig om
+vergeet dat er iemand achter een`rustdesk-utils doctor <server>`.
 
-**Default admin.** The web console is at `http://<server>:21114/` and the API documentation at
-`http://<server>:21114/api/doc/`. A new database has the user `admin` with the password `Hello,world!`, which is
+**Wat het werk eigenlijk is.**Elke upstream RustDesk-release volgen en de server compatibel houden met
+officiële clients; de versleutelde TCP/WebSocket-sleuteluitwisseling en de webclient die upstream niet biedt; 
+het bouwen, ondertekenen en testen van pakketten voor vijf platforms (inclusief MIPS-routers, wat echte hardware betekent); 
+het publiceren van de apt-, dnf- en apk-repositories; het oplossen van problemen; en beveiligingsoplossingen.`http://<server>:21114/`Als SCTGDesk je tijd bespaart of iets runt waarop je bedrijf afhankelijk is, overweeg dan om het te ondersteunen:`http://<server>:21114/api/doc/`. A new database has the user `admin` with the password `Hello,world!`, which is
 public: **change it at the first login**.
 
 ## Configuration
@@ -234,6 +246,7 @@ file.
 | LOGGED_IN_ONLY | hbbs | if set to **"Y"** only logged-in users can control a peer (same as `--logged-in-only`) |
 | ONLINE_LOGGED_IN_ONLY | hbbs | if set to **"Y"** only the addresses of logged-in users are told which devices are online (same as `--online-logged-in-only`); off by default, see [the deployment guide](docs/deployment.md#only-logged-in-users-see-who-is-online) |
 | ALLOW_REMOTE_BACKUP | hbbs | if set to **"Y"**, an administrator can download a backup (database, key pair, configuration) with `GET /api/backup` or from the console (same as `--allow-remote-backup`); off by default, see [the deployment guide](docs/deployment.md#download-a-backup) |
+| RELAY_APPROVAL | hbbs, hbbr | if set to **"Y"** on both, `hbbr` only relays the sessions that `hbbs` forwarded (same as `--relay-approval`); off by default, see [the deployment guide](docs/deployment.md#relay-only-the-sessions-of-hbbs) |
 | REQUIRE_KX_V1 | hbbs | if set to **"Y"** refuses clients that use the legacy (version 0) TCP key exchange (same as `--require-kx-v1`) |
 | DOWNGRADE_START_CHECK | hbbr | delay (in seconds) before downgrade check |
 | DOWNGRADE_THRESHOLD | hbbr | threshold of downgrade check (bit/ms) |

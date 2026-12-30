@@ -16,67 +16,64 @@
 [![CI](https://github.com/sctg-development/sctgdesk-server/actions/workflows/ci.yml/badge.svg)](https://github.com/sctg-development/sctgdesk-server/actions/workflows/ci.yml)
 [![Sponsor](https://img.shields.io/badge/sponsor-sctg--development-ea4aaa?logo=githubsponsors)](https://github.com/sponsors/sctg-development)
 
-**A complete self-hosted remote-desktop server: the RustDesk server, plus the REST API, web console, web client and
-packages for Linux, OpenWrt, Windows and macOS that the open-source upstream does not ship.**
+**一個完整的自架遠端桌面伺服器：RustDesk 伺服器，加上 REST API、網頁主控台、網頁用戶端及
+適用於 Linux、OpenWrt、Windows 和 macOS 的套件，開源上游版本未提供。**
 
-SCTGDesk is a self-hosted remote-desktop server, with its own clients, derived from
-[RustDesk](https://github.com/rustdesk/rustdesk). It is free software under the **AGPL-3.0**.
+SCTGDesk 是一款自架設的遠端桌面伺服器，擁有自身客戶端，源自[RustDesk](https://github.com/rustdesk/rustdesk).它是自由軟體，屬於**AGPL-3.0**.
 
-> **SCTGDesk is an independent project. It is not affiliated with, endorsed by or sponsored by the RustDesk project
-> or Purslane Ltd.** "RustDesk" is the name of that project; it is used here only to say what this software is
-> derived from and compatible with.
+> **SCTGDesk 是一個獨立專案。它與 RustDesk 專案並無關聯、背書或贊助
+> 或 Purslane Ltd。**「RustDesk」是該專案的名稱;此處僅用來說明此軟體是什麼
+> 衍生自並相容於。
 
-This repository is the whole project: the server, the API server, the web console and the client overlay. It replaces
-the former repositories `sctgdesk-api-server` and `sctgdesk`, which are archived.
+這個儲存庫就是整個專案：伺服器、API 伺服器、網頁主控台以及用戶端覆蓋層。它取代
+前任資料庫`sctgdesk-api-server`以及`sctgdesk`這些資料已被封存。
 
-> **Using SCTGDesk? Tell us.** The image has been pulled more than 100,000 times, but we hear from very few of you.
-> A star, a line in [Discussions](https://github.com/sctg-development/sctgdesk-server/discussions) or an entry in
-> [ADOPTERS.md](ADOPTERS.md) takes a minute and tells us the work is useful.
-> If your team depends on it, please read [Support SCTGDesk](#support-sctgdesk).
+> **使用 SCTGDesk？告訴我們。**這張圖片已經被拉出超過十萬次，但我們聽到的你們很少。
+> 一顆星星，一條線[討論](https://github.com/sctg-development/sctgdesk-server/discussions)或為[ADOPTERS.md](ADOPTERS.md)花點時間告訴我們這份工作很有用。
+> 如果你的團隊依賴它，請閱讀[支援 SCTGDesk](#support-sctgdesk).
 
-## What you get
+## 你得到的是什麼
 
-*   The RustDesk server: `hbbs` (ID and rendezvous server) and `hbbr` (relay), plus `rustdesk-utils` (key pairs,
-    connectivity check). Compatible with the official RustDesk clients.
-*   The server side of the **encrypted TCP and WebSocket connection** (key exchange versions 0 and 1), which the
-    open-source upstream server does not implement. This is what makes the **web client** work.
-*   A **REST API** embedded in `hbbs`, compatible with the clients: login (password, OpenID Connect / OAuth2:
-    GitHub, Dex or any standard OAuth2 provider), sessions that survive a restart, personal and shared address books (per user and
-    per group, read-only / read-write / admin), users and groups, software-update endpoints.
-*   A **web console** to manage all of that, and interactive API documentation.
-*   A **connection history** with a note on each connection (what was done), searchable and exportable to CSV, filled by the RustDesk clients.
-*   An option to refuse unauthenticated control (`--logged-in-only`).
-*   A **client** (`client/`): upstream RustDesk plus a small overlay, branded at build time with your name, servers and
-    key; and a **web client**.
+*   RustDesk 伺服器：`hbbs`（ID 與會合伺服器）以及`hbbr`（中繼），加`rustdesk-utils`（金鑰對，
+    連線檢查）。與官方 RustDesk 用戶端相容。
+*   伺服器端的**加密的 TCP 與 WebSocket 連線**（金鑰交換版本 0 與 1），其中
+    開源上游伺服器無法實作。這就是讓**網頁用戶端**工作。
+*   A**REST API**嵌入於`hbbs`，與用戶端相容：登入（密碼，OpenID Connect / OAuth2：
+    GitHub、Dex 或任何標準 OAuth2 提供者）、能在重新啟動後存活的工作階段、個人與共享通訊錄（每使用者及
+    每組、唯讀/讀寫/管理員）、使用者與群組、軟體更新端點。
+*   A**網頁主控台**管理所有這些，以及互動式 API 文件。
+*   A**連接歷史**每個連線都有備註（完成了什麼），可搜尋並匯出成 CSV，由 RustDesk 用戶端填寫。
+*   拒絕未驗證控制項的選項（`--logged-in-only`).
+*   A**客戶**(`client/`）：上游 RustDesk 加上一個小型覆蓋層，在建置時以您的名稱、伺服器及
+    key;以及**網頁用戶端**.
 
-## One server, every platform
+## 一台伺服器，所有平台
 
-The same server runs on a data-centre machine, a Windows server, a Mac, a Raspberry Pi or a router, from the same
-release, with the formats each platform expects:
+同一台伺服器可運行於資料中心機器、Windows 伺服器、Mac、Raspberry Pi 或路由器上，且皆來自同一平台
+發佈時，並依各平台預期的格式：
 
-| Platform | Architectures | How to get it |
+|平台 |架構 |如何取得 |
 |---|---|---|
-| **Linux** | amd64, arm64, armv7 (armhf) | `deb` and `rpm` packages, **signed apt and dnf repositories**, static binaries, Docker image (amd64, arm64) |
-| **OpenWrt** 25.12+ | x86\_64, aarch64, armv7, **MIPS big endian** (ath79) and **MIPS little endian** (ramips) | **signed `apk` repository**, with a `procd` service and UCI configuration |
-| **Windows** | amd64, arm64 | zip, **winget**, and **native Windows services** (`sc.exe`) |
-| **macOS** | Intel, Apple Silicon | zip |
+|**Linux**|AMD64、Arm64、ArmV7（Armhf）|`deb`以及`rpm`套件，**已簽署的 apt 與 DNF 儲存庫**， 靜態二進位檔，Docker 映像檔（amd64， arm64） |
+|**OpenWrt**25.12+ |x86\_64、aarch64、armv7，**MIPS 大端序**（ath79） 以及**MIPS 小端序**（ramips）|**已簽署`apk`儲存庫**，其中`procd`服務與 UCI 設定 |
+|**Windows**|AMD64，arm64 |郵遞區號，**Winget**， 以及**原生 Windows 服務**(`sc.exe`) |
+|**macOS**|Intel，Apple Silicon |郵區 |
 
-Every Linux and OpenWrt binary is **static** (musl): no library to install, the same file on any distribution.
+每個 Linux 和 OpenWrt 的二進位檔都是**靜態**（musl）：沒有函式庫可安裝，任何發行版都用同一個檔案。
 
-Compatibility comes first: the server must keep working with official RustDesk clients, and our changes to upstream
-files are kept small so that new upstream releases can be merged.
+相容性是第一位：伺服器必須持續與官方 RustDesk 用戶端及我們上游的變更相容
+檔案會保持較小，以便合併新的上游版本。
 
-## Install
+## 安裝
 
-Pick one. Whatever you choose, you need a **key pair** and the ports below.
+選一個。不管你選什麼，你都需要一個**金鑰對**以及下方的港口。
 
-### Linux packages (deb, rpm) and package repositories
+### Linux 套件（deb、rpm）及套件儲存庫
 
-Each release has `sctgdesk-server-hbbs`, `sctgdesk-server-hbbr` and `sctgdesk-server-utils` for **amd64**, **arm64** and
-**armv7** (32-bit ARM, `armhf`), as `.deb` and `.rpm`, built from static musl binaries (no library dependency). They
-replace the former `rustdesk-server-*` packages.
+每個版本都有`sctgdesk-server-hbbs`,`sctgdesk-server-hbbr`以及`sctgdesk-server-utils`對於**amd64**,**arm64**以及**armv7**（32-bit ARM，`armhf`），如`.deb`以及`.rpm`，由靜態 musl 二進位檔建構（無函式庫依賴）。他們
+取代前者`rustdesk-server-*`包裹。
 
-**From the signed repositories** (updates with the system):
+**來自已簽署的資料庫**（系統更新）：
 
 ```bash
 # Debian, Ubuntu
@@ -90,25 +87,23 @@ sudo apt update && sudo apt install sctgdesk-server-hbbs sctgdesk-server-hbbr
 sudo dnf install sctgdesk-server-hbbs sctgdesk-server-hbbr
 ```
 
-**Or from the files of a release:**
+**或是從某個版本的檔案中：**
 
 ```bash
 sudo apt install ./sctgdesk-server-hbbs_*_amd64.deb ./sctgdesk-server-hbbr_*_amd64.deb ./sctgdesk-server-utils_*_amd64.deb
 # or: sudo dnf install ./sctgdesk-server-*.rpm
 ```
 
-A first install on an empty data directory starts both services with a random key pair; options go in
-`/etc/default/sctgdesk-hbbs` and `-hbbr` (see [the deployment guide](docs/deployment.md), which also explains the
-migration from the former `rustdesk-server-*` packages: **do not purge them**). An upgrade restarts the services
-that were running. Data is in `/var/lib/rustdesk-server`, logs in
-`/var/log/rustdesk-server`; the units run as root.
+在空資料目錄上首次安裝時，會以隨機金鑰對啟動兩個服務;選項會放入`/etc/default/sctgdesk-hbbs`以及`-hbbr`（參見[部署指南](docs/deployment.md)，這也解釋了
+從前者遷移`rustdesk-server-*`套件：**不要清除它們**).升級會重新啟動服務
+正在執行的。資料已輸入`/var/lib/rustdesk-server`，登入`/var/log/rustdesk-server`;這些單元以 root 執行。
 
-The repositories and the signing keys are described in [Package repositories](docs/repositories.md).
+儲存庫與簽章金鑰的描述如下[套件儲存庫](docs/repositories.md).
 
 ### OpenWrt
 
-For OpenWrt 25.12 and later (`apk`), on x86\_64, ARM (aarch64, armv7) and MIPS (`mips_24kc` for ath79, `mipsel_24kc` for
-ramips) routers:
+適用於 OpenWrt 25.12 及更新版本 （`apk`），在 x86\_64、ARM（aarch64、armv7）及 MIPS（`mips_24kc`對於 ath79，`mipsel_24kc`對於
+RAMIPS）路由器：
 
 ```sh
 wget -O /etc/apk/keys/sctgdesk.rsa.pub https://sctg-development.github.io/sctgdesk-server/apk/sctgdesk.rsa.pub
@@ -117,28 +112,27 @@ echo "https://sctg-development.github.io/sctgdesk-server/apk/$DISTRIB_ARCH/APKIN
 apk update && apk add sctgdesk-server-hbbs sctgdesk-server-hbbr
 ```
 
-Each program is a `procd` service configured with UCI (`/etc/config/sctgdesk-hbbs`). `hbbs` is about 13 MB on MIPS (built
-for size) and 33 MB on the other architectures: unless the flash has room, put it, and its data, on a USB disk or an
-extroot; `hbbr` is 3 MB. The `mips_24kc` build was tested on two real ath79 routers (QCA9558 and QCA956X); the other
-architectures were run under QEMU or on other hardware only. Older OpenWrt releases and other
-architectures can use the static binaries of a release. Details: [Package repositories](docs/repositories.md).
+每個計畫都是`procd`以 UCI 配置的服務（`/etc/config/sctgdesk-hbbs`).`hbbs`在 MIPS 上約有 13 MB（已建置）
+其他架構則為 33 MB：除非快閃記憶體有空間，否則請將其及其資料放在 USB 磁碟或
+extroot;`hbbr`是 3 MB。該`mips_24kc`組裝在兩台真實的 ath79 路由器（QCA9558 與 QCA956X）上進行測試;另一台
+架構僅在 QEMU 或其他硬體上運行。較舊的 OpenWrt 版本與其他版本
+架構可以使用版本的靜態二進位檔。詳細資訊：[套件儲存庫](docs/repositories.md).
 
-### Binaries (Linux, Windows, macOS)
+### 二進位檔（Linux、Windows、macOS）
 
-The [releases](https://github.com/sctg-development/sctgdesk-server/releases) page also has zip archives with `hbbs`,
-`hbbr` and `rustdesk-utils` for Windows (amd64, arm64) and macOS (Intel, Apple Silicon), with `SHA256SUMS-*` files.
-Unpack, then run them from the directory where the data should live (see [First run](#first-run)).
+該[發行作品](https://github.com/sctg-development/sctgdesk-server/releases)頁面也包含壓縮檔，具備`hbbs`,`hbbr`以及`rustdesk-utils`適用於 Windows（amd64、arm64）及 macOS（Intel、Apple Silicon），搭配`SHA256SUMS-*`檔案。
+解壓縮後，從資料應該存放的目錄執行（參見[首次演出](#first-run)).
 
-On **Windows** they can be installed with `winget install SCTG.SCTGDeskServer --scope machine` and run as services
-(`hbbs.exe --windows-service`, created with `sc.exe`): see [On Windows](docs/windows.md).
+關於**Windows**它們可以安裝於以下方式`winget install SCTG.SCTGDeskServer --scope machine`並以服務形式運行
+(`hbbs.exe --windows-service`，以 創建`sc.exe`）： 參見[在 Windows 上](docs/windows.md).
 
-The Windows executables are code-signed, free of charge, by [SignPath.io](https://signpath.io) with a certificate from
-the [SignPath Foundation](https://signpath.org). See [Code signing](#code-signing).
+Windows 可執行檔以程式碼簽名，且免費，由以下方式[SignPath.io](https://signpath.io)持有來自
+該[SignPath 基金會](https://signpath.org).參見[程式碼簽署](#code-signing).
 
 ### Docker
 
-Images are published on [Docker hub](https://hub.docker.com/r/sctg/sctgdesk-server/) as `sctg/sctgdesk-server`.
-Save as `docker-compose.yml`, replacing `sctgdesk.example.com` with the address of your server:
+圖片發佈於[Docker 樞紐](https://hub.docker.com/r/sctg/sctgdesk-server/)如`sctg/sctgdesk-server`.
+另存為`docker-compose.yml`，取代`sctgdesk.example.com`附上您的伺服器地址：
 
 ```yaml
 networks:
@@ -182,27 +176,27 @@ services:
 mkdir -p data && docker compose up -d
 ```
 
-For SELinux, append `:z` to the volume, or use `--security-opt label=disable`. Without `--net=host` direct peer-to-peer
-connections cannot work (everything goes through the relay). A Helm chart is in `deploy/helm` (to be refactored) and
-an example manifest in `kubernetes/`.
+對於 SELinux，請附加`:z`到卷，或使用`--security-opt label=disable`.沒有`--net=host`直接點對點
+連線無法正常運作（所有設備都經過繼電器）。舵手圖已在內`deploy/helm`（待重構）以及
+範例顯示於`kubernetes/`.
 
-### Ports
+### 移植版本
 
-| Port | Protocol | Used by | Purpose |
+|埠 |協定 |使用者 |目的 |
 |---|---|---|---|
-| 21114 | TCP | `hbbs` | REST API, web console, API documentation (`--api-port`) |
-| 21115 | TCP | `hbbs` | NAT type test |
-| 21116 | TCP + **UDP** | `hbbs` | ID / rendezvous |
-| 21117 | TCP | `hbbr` | relay |
-| 21118 | TCP | `hbbs` | WebSocket (web client) |
-| 21119 | TCP | `hbbr` | WebSocket (web client) |
+|21114 |TCP |`hbbs`|REST API、網頁控制台、API 文件（`--api-port`) |
+|21115 |TCP |`hbbs`|NAT 類型測試 |
+|21116 |TCP +**UDP**|`hbbs`|ID / 會合 |
+|21117 |TCP |`hbbr`|中繼 |
+|21118 |TCP |`hbbs`|WebSocket（網頁用戶端）|
+|21119 |TCP |`hbbr`|WebSocket（網頁用戶端）|
 
-Open them on your firewall. The API and WebSocket ports should be behind a TLS reverse proxy on the Internet: see
-the [deployment guide](docs/deployment.md).
+請在防火牆上開啟它們。API 和 WebSocket 連接埠應該位於網際網路上的 TLS 反向代理後方：請參閱
+該[部署指南](docs/deployment.md).
 
-## First run
+## 首次演出
 
-`hbbs` and `hbbr` keep their data (key pair, SQLite database) in the **current directory**.
+`hbbs`以及`hbbr`將他們的資料（金鑰對、SQLite 資料庫）保存在**現行目錄**.
 
 ```bash
 mkdir -p /var/lib/sctgdesk && cd /var/lib/sctgdesk
@@ -210,128 +204,123 @@ hbbr &
 hbbs -r relay.example.com &
 ```
 
-On the first start `hbbs` creates `id_ed25519` (secret) and `id_ed25519.pub` (the **public key**, which you give to
-your clients). To make a key pair yourself, or to check one:
+首次起跑`hbbs`創造`id_ed25519`（秘密） 以及`id_ed25519.pub`（**公鑰**，你將它交給
+您的客戶）。若要自行建立金鑰配對，或檢查其中一組：
 
 ```bash
 rustdesk-utils genkeypair
 rustdesk-utils validatekeypair <public key> <secret key>
 ```
 
-To refuse clients that do not have the key, start both servers with `-k <key>` (or `KEY=<key>`). Check that a
-server answers on all its ports with `rustdesk-utils doctor <server>`.
+若要拒絕沒有金鑰的用戶端，請以以下方式啟動兩台伺服器`-k <key>`（或`KEY=<key>`).檢查一下
+伺服器在所有連接埠上回應如下：`rustdesk-utils doctor <server>`.
 
-**Default admin.** The web console is at `http://<server>:21114/` and the API documentation at
-`http://<server>:21114/api/doc/`. A new database has the user `admin` with the password `Hello,world!`, which is
-public: **change it at the first login**.
+**預設管理員。**網頁主控台位於`http://<server>:21114/`以及 API 文件`http://<server>:21114/api/doc/`.一個新的資料庫包含使用者`admin`使用密碼`Hello,world!`，即
+公眾：**首次登入時更改**.
 
-## Configuration
+## 配置
 
-`hbbs` and `hbbr` take options on the command line (`hbbs --help`) and from environment variables, or an `.env`
-file.
+`hbbs`以及`hbbr`在命令列上取得選項（`hbbs --help`）以及來自環境變數，或`.env`檔案。
 
-| variable | binary | description |
-| --- | --- | --- |
-| ALWAYS_USE_RELAY | hbbs | if set to **"Y"** disallows direct peer connection |
-| DB_URL | hbbs | path of the SQLite database (default `./db_v2.sqlite3`) |
-| LOGGED_IN_ONLY | hbbs | if set to **"Y"** only logged-in users can control a peer (same as `--logged-in-only`) |
-| ONLINE_LOGGED_IN_ONLY | hbbs | if set to **"Y"** only the addresses of logged-in users are told which devices are online (same as `--online-logged-in-only`); off by default, see [the deployment guide](docs/deployment.md#only-logged-in-users-see-who-is-online) |
-| ALLOW_REMOTE_BACKUP | hbbs | if set to **"Y"**, an administrator can download a backup (database, key pair, configuration) with `GET /api/backup` or from the console (same as `--allow-remote-backup`); off by default, see [the deployment guide](docs/deployment.md#download-a-backup) |
-| REQUIRE_KX_V1 | hbbs | if set to **"Y"** refuses clients that use the legacy (version 0) TCP key exchange (same as `--require-kx-v1`) |
-| DOWNGRADE_START_CHECK | hbbr | delay (in seconds) before downgrade check |
-| DOWNGRADE_THRESHOLD | hbbr | threshold of downgrade check (bit/ms) |
-| KEY | hbbs/hbbr | if set force the use of a specific key, if set to **"\_"** force the use of any key |
-| LIMIT_SPEED | hbbr | speed limit (in Mb/s) |
-| OAUTH2\_CONFIG_FILE | hbbs | path of the OAuth2 / OpenID Connect providers file (`oauth2.toml`) |
-| OAUTH2\_CREATE_USER | hbbs | if set to **"1"** create a user at the first login with a provider |
-| PORT | hbbs/hbbr | listening port (21116 for hbbs - 21117 for hbbr) |
-| HEALTH_PORT | hbbr | if set, hbbr answers `GET /livez` and `GET /readyz` (HTTP) on this port; off by default |
-| RELAY | hbbs | IP address/DNS name of the machines running hbbr (separated by comma) |
-| LOG_FORMAT | hbbs, hbbr | **"json"**: one JSON object per log line (`time`, `level`, `target`, `file`, `line`, `msg`); default: text |
-| RUST_LOG | all | set debug level (error|warn|info|debug|trace) |
-| ROCKET_SECRET_KEY | hbbs | key that signs the cookies of the API server (base64, 64 bytes). Default: generated at the first start in `secret_key.txt` next to the database |
-| TRUSTED_PROXIES | hbbs, hbbr | addresses or networks (separated by comma) of the reverse proxies whose `X-Real-IP` and `X-Forwarded-For` are believed on the WebSocket ports; default: none, see [the deployment guide](docs/deployment.md#the-address-of-the-clients-behind-a-proxy) |
-| S3CONFIG_FILE | hbbs | path of the software-update file (`s3config.toml`) |
-| SINGLE_BANDWIDTH | hbbr | max bandwidth for a single connection (in Mb/s) |
-| TOTAL_BANDWIDTH | hbbr | max total bandwidth (in Mb/s) |
+|變數 |二進位 |說明 |
+|--- |--- |--- |
+|ALWAYS_USE_RELAY |hbbs |如果設定為**「Y」**禁止直接連線 |
+|DB_URL |hbbs |SQLite 資料庫路徑（預設）`./db_v2.sqlite3`) |
+|LOGGED_IN_ONLY |hbbs |如果設定為**「Y」**只有已登入的使用者才能控制對等端（與`--logged-in-only`) |
+|ONLINE_LOGGED_IN_ONLY |hbbs |如果設定為**「Y」**只有已登入使用者的地址會被告知哪些裝置正在線上（與`--online-logged-in-only`);預設關閉，請參閱[部署指南](docs/deployment.md#only-logged-in-users-see-who-is-online)|
+|ALLOW_REMOTE_BACKUP |hbbs |如果設定為**「Y」**，管理員可以下載備份（資料庫、金鑰對、設定），並搭配`GET /api/backup`或從主控台（與`--allow-remote-backup`);預設關閉，請參閱[部署指南](docs/deployment.md#download-a-backup)|
+|RELAY_APPROVAL |hbbs， hbbr |如果設定為**「Y」**在這兩件事上，`hbbr`僅轉傳`hbbs`轉發（與`--relay-approval`);預設關閉，請參閱[部署指南](docs/deployment.md#relay-only-the-sessions-of-hbbs)|
+|REQUIRE_KX_V1 |hbbs |如果設定為**「Y」**拒絕使用舊版（版本 0）TCP 金鑰交換的用戶端（與`--require-kx-v1`) |
+|DOWNGRADE_START_CHECK |HBBR |降級檢查前的延遲（秒數） |
+|DOWNGRADE_THRESHOLD |HBBR |降級檢查門檻（bit/ms） |
+|KEY |hbbs/hbbr |如果設定為 ，則強制使用特定鍵，若設定為**"\_"**強制使用任意金鑰 |
+|LIMIT_SPEED |hbbr |速限（以 Mb/s） |
+|OAUTH2\_CONFIG_FILE |hbbs |OAuth2 / OpenID Connect 提供者檔案的路徑（`oauth2.toml`) |
+|OAUTH2\_CREATE_USER |hbbs |如果設定為**"1"**首次登入時使用提供者建立使用者 |
+|埠 |HBBS/HBBR |聆聽埠（HBBS 為 21116 - HBBR 為 21117）|
+|HEALTH_PORT |HBBR |如果設定，HBBR 會回應`GET /livez`以及`GET /readyz`（HTTP）在此埠上;預設關閉 |
+|中繼 |hbbs |執行 hbbr 的機器的 IP 位址/DNS 名稱（以逗號分隔）|
+|LOG_FORMAT |HBBS， HBBR |**“json”**：每條日誌行一個 JSON 物件 （`time`,`level`,`target`,`file`,`line`,`msg`);預設：文字 |
+|RUST_LOG |全部 |設定除錯等級（錯誤|警告|資訊|除錯|追蹤）|
+|ROCKET_SECRET_KEY |hbbs |用於簽署 API 伺服器 Cookie 的金鑰（base64,64 位元組）。預設值：於首次啟動時產生`secret_key.txt`資料庫旁 |
+|TRUSTED_PROXIES |hbbs， hbbr |反向代理的地址或網路（以逗號分隔），其`X-Real-IP`以及`X-Forwarded-For`相信是 WebSocket 埠口的配置;預設值：無，詳見[部署指南](docs/deployment.md#the-address-of-the-clients-behind-a-proxy)|
+|S3CONFIG_FILE |hbbs |軟體更新檔案路徑（`s3config.toml`) |
+|SINGLE_BANDWIDTH |hbbr |單一連線的最大頻寬（單位：Mb/s）|
+|TOTAL_BANDWIDTH |hbbr |最大總頻寬（單位：Mb/s） |
 
-### Only logged-in users can control
+### 只有已登入的使用者才能控制
 
-`--logged-in-only` (or `LOGGED_IN_ONLY=Y`) makes `hbbs` ask the API server whether the token of the client is a live
-session before it connects two peers. Anyone can still register their device, but nobody can control a device
-without logging in. A client that is not logged in sees "The connection is not allowed. You have not logged in."; one
-whose session ended sees "Your session expired."
+`--logged-in-only`（或`LOGGED_IN_ONLY=Y`）`hbbs`詢問 API 伺服器用戶端的權杖是否為有效
+在連線兩個節點之前，會話。任何人仍然可以註冊自己的裝置，但沒有人能控制裝置
+未登入。未登入的用戶端會看到「此連線不被允許。您尚未登入。」;一
+其會話結束時顯示「您的會話已過期」。
 
-### Login with GitHub, Dex or another OAuth2 provider
+### 使用 GitHub、Dex 或其他 OAuth2 提供者登入
 
-Copy `oauth2.toml` and fill in the providers you use (each needs an application registered with the provider, whose
-callback is your API server). The provider types that can sign in are `Github`, `Dex` and the generic `Oauth2` (any
-standard OAuth2 / OpenID Connect provider: you give its addresses). The web console checks a file against the real
-provider before you save it. Then set `OAUTH2_CONFIG_FILE=oauth2.toml`, and `OAUTH2_CREATE_USER=1` to create the
-user at the first login. See the [deployment guide](docs/deployment.md#login-with-openid-connect-and-oauth2).
+複製`oauth2.toml`並填寫您使用的提供者（每個提供者都需要在該提供者註冊的應用程式，該應用程式的提供者
+回呼是您的 API 伺服器）。可登入的提供者類型包括`Github`,`Dex`以及通用名`Oauth2`（任何
+標準 OAuth2 / OpenID Connect 提供者：你提供其位址）。網頁主控台會將檔案與真實檔案進行核對
+在儲存之前先設定提供者。然後設定`OAUTH2_CONFIG_FILE=oauth2.toml`， 以及`OAUTH2_CREATE_USER=1`要建立
+使用者在首次登入時。請參閱[部署指南](docs/deployment.md#login-with-openid-connect-and-oauth2).
 
-> **Breaking change after 1.1.16-sctg.14:** provider accounts are now linked to console accounts by verified e-mail
-> address instead of name. [Check your accounts before upgrading](docs/deployment.md#upgrading-from-1116-sctg14-or-earlier-breaking-change).
+> **1.1.16-sctg.14 之後的重大變更：**提供者帳戶現在已透過驗證電子郵件與主控台帳戶連結
+> 地址而非姓名。[升級前請先檢查您的帳戶](docs/deployment.md#upgrading-from-1116-sctg14-or-earlier-breaking-change).
 
-### Updates of the client
+### 客戶端更新
 
-The clients can look for new versions on your API server instead of GitHub: it answers
-`POST /api/software/version/latest` (the check of current RustDesk clients) and `GET /api/software/releases/latest`.
-The latest version and the download links are read from `s3config.toml` (S3-compatible storage), see
-[the REST API](docs/api.md#software-update-endpoints).
+客戶端可以在你的 API 伺服器上尋找新版本，而不是 GitHub：答案是`POST /api/software/version/latest`（對現有 RustDesk 用戶端的檢查） 以及`GET /api/software/releases/latest`.
+最新版本及下載連結皆可閱讀於`s3config.toml`（相容 S3 儲存），參見[REST API](docs/api.md#software-update-endpoints).
 
-## Clients
+## 客戶
 
-*   **Official RustDesk clients** work with this server: give them your server and your public key.
-*   **The SCTGDesk client** is upstream RustDesk plus our overlay (name, icons, default servers and key). You build it
-    for your own servers, see [custom builds](docs/custom-builds.md#the-client). The **web client** is built from
-    the same overlay.
+*   **官方 RustDesk 用戶端**與這台伺服器合作：把你的伺服器和公鑰給他們。
+*   **SCTGDesk 用戶端**是上游的 RustDesk 加上我們的覆蓋層（名稱、圖示、預設伺服器和金鑰）。你自己建置它
+    關於您自己的伺服器，請參閱[自訂建置](docs/custom-builds.md#the-client).該**網頁用戶端**由
+    同樣的疊加層。
 
-## Support SCTGDesk
+## 支援 SCTGDesk
 
-SCTGDesk is free and stays free. It is also maintained by a very small team, in its spare time, and it is easy to
-forget that someone is behind a `docker pull`.
+SCTGDesk 是免費的，而且一直都是免費的。它也由一個非常小的團隊在空閒時間維護，而且很容易
+忘了有人在背後`docker pull`.
 
-**What the work actually is.** Following every upstream RustDesk release and keeping the server compatible with
-official clients; the encrypted TCP/WebSocket key exchange and the web client that upstream does not provide;
-building, signing and testing packages for five platforms (including MIPS routers, which means real hardware);
-publishing the apt, dnf and apk repositories; answering issues; and security fixes.
+**這份工作到底是什麼。**在每次上游 RustDesk 版本發布後，並保持伺服器相容性
+官方用戶端;加密的 TCP/WebSocket 金鑰交換，以及上游未提供的網頁用戶端;
+為五個平台（包括 MIPS 路由器，也就是真正的硬體）建置、簽署與測試套件;
+發佈 apt、dnf 和 apk 儲存庫;解答問題;以及安全性修正。
 
-**If SCTGDesk saves you time or runs something your business depends on, please consider supporting it:**
+**如果 SCTGDesk 能幫你節省時間，或是執行你業務所依賴的服務，請考慮支持它：**
 
-*   **Companies and teams**: if you run SCTGDesk for your staff, your customers or your products, sponsorship is the
-    most direct way to make sure the project is still maintained in two years. It also lets us prioritise the
-    features and fixes you ask for.
-*   **Individuals and home labs**: even a small monthly amount tells us the work is worth continuing.
+*   **公司與團隊**：如果你為員工、客戶或產品經營 SCTGDesk，贊助就是
+    這是確保專案在兩年後仍能維持維護的最直接方式。這也讓我們能優先排序
+    提供您所要求的功能與修正。
+*   **個人與家庭實驗室**：即使是微小的每月金額，也足以告訴我們這項工作值得繼續。
 
 <!-- Adjust to match the tiers configured on https://github.com/sponsors/sctg-development -->
 
-| | What you get |
+| |你能得到什麼 |
 |---|---|
-| **Any amount** | Our thanks, and your name (if you wish) in [SPONSORS.md](SPONSORS.md) |
-| **Supporter** | Your name or logo in this README |
-| **Business** | Logo and link in this README and on the documentation site, and priority attention to your issues |
+|**任何金額**|我們的謝意，以及你的名字（如果你願意的話）也在裡面[SPONSORS.md](SPONSORS.md)|
+|**支持者**|您在這份 README 中填寫您的姓名或標誌 |
+|**商業**|本說明文件及文件網站上的標誌與連結，並優先關注您的問題 |
 
-**[Become a sponsor on GitHub](https://github.com/sponsors/sctg-development)**
+**[成為 GitHub 贊助商](https://github.com/sponsors/sctg-development)**
 
-**No money? You can still help.**
+**沒錢？你還是可以幫忙。**
 
-*   Star the repository: it is how other people find the project.
-*   Tell us how you use it in [Discussions](https://github.com/sctg-development/sctgdesk-server/discussions) or
-    [ADOPTERS.md](ADOPTERS.md) (company names are optional).
-*   Report a bug with the logs, test a pre-release, improve the documentation or a translation.
-*   Package SCTGDesk for a distribution we do not cover yet.
+*   為資料庫加星點：別人就是怎麼找到這個專案的。
+*   告訴我們你如何使用它[討論](https://github.com/sctg-development/sctgdesk-server/discussions)或[ADOPTERS.md](ADOPTERS.md)（公司名稱為選填）。
+*   回報日誌錯誤、測試預發布版本、改進文件或翻譯。
+*   將 SCTGDesk 打包為我們尚未涵蓋的發行。
 
-### Sponsors
+### 贊助商
 
 <!-- Add sponsors here, with their agreement. -->
 
-Thank you to everyone who supports the project, and in particular to
-[@KardelSniper](https://github.com/KardelSniper), our first sponsor.
+感謝所有支持本計畫的人，特別是[@KardelSniper](https://github.com/KardelSniper)，我們的第一位贊助商。
 
-## Build it yourself
+## 自己動手組裝
 
-You need a Rust toolchain and, for the web console, Node.js 20.
+你需要一個 Rust 工具鏈，網頁控制台需要 Node.js 20。
 
 ```bash
 git clone --recurse-submodules https://github.com/sctg-development/sctgdesk-server
@@ -340,13 +329,12 @@ export DATABASE_URL=sqlite://$(pwd)/db_v2.sqlite3     # the sqlx macros check qu
 cargo build --release --locked                         # hbbs, hbbr, rustdesk-utils in target/release
 ```
 
-Set `SCTGDESK_SKIP_WEB_BUILD=1` to build without Node.js (the console is then a placeholder). The
-[developer manual](https://sctg-development.github.io/sctgdesk-server/) covers building, testing, custom server and
-client builds, packaging, releases and syncing with upstream.
+Set`SCTGDESK_SKIP_WEB_BUILD=1`無需Node.js即可建構（此時主控台只是佔位符）。該[開發者手冊](https://sctg-development.github.io/sctgdesk-server/)涵蓋建置、測試、客製化伺服器及
+客戶端建置、封裝、發佈及與上游同步。
 
-## Screenshots
+## 截圖
 
-### Webconsole
+### 網頁主控台
 
 <img width="1085" alt="login" src="https://github.com/sctg-development/sctgdesk-server/assets/165936401/fe72a374-8a98-4606-8632-3d919f9317c9">
 
@@ -366,11 +354,11 @@ client builds, packaging, releases and syncing with upstream.
 
 <img width="2880" height="3120" alt="image" src="https://github.com/user-attachments/assets/664c8872-f007-467d-ae23-149f7e566091" />
 
-### Api documentation
+### API 文件
 
 <img width="1502" alt="apidoc" src="https://github.com/sctg-development/sctgdesk-server/assets/165936401/88fe7910-fe62-43e5-a16c-70dc1201e040">
 
-### In the client
+### 在用戶端
 
 <img width="913" alt="client 1" src="https://github.com/sctg-development/sctgdesk-server/assets/165936401/1b253577-dce2-4163-9a49-ba4b3da37812">
 
@@ -378,37 +366,34 @@ client builds, packaging, releases and syncing with upstream.
 
 <img width="927" alt="client 3" src="https://github.com/sctg-development/sctgdesk-server/assets/165936401/f447f5fa-bc77-4bc6-858a-c6cadf9b7f6c">
 
-## Security
+## 安全性
 
-*   The embedded API server is not protected against abuse: put a TLS reverse proxy (HAProxy, NGINX, Caddy...) in front
-    of it, and of the WebSocket ports. A HAProxy example is in the [deployment guide](docs/deployment.md#tls-reverse-proxy).
-*   Change the default admin password, keep `id_ed25519` secret and back it up: changing it makes every client reject
-    your server.
-*   Report vulnerabilities as described in [SECURITY.md](SECURITY.md).
+*   內嵌 API 伺服器無法防止濫用：在前面放置 TLS 反向代理（HAProxy、NGINX、Caddy 等）即可
+    以及 WebSocket 埠的[部署指南](docs/deployment.md#tls-reverse-proxy).
+*   變更預設的管理員密碼，保留`id_ed25519`秘密並備份：改變它會讓每個客戶都拒絕
+    你的伺服器。
+*   依照描述回報漏洞[SECURITY.md](SECURITY.md).
 
-## Code signing
+## 程式碼簽署
 
-Free code signing for the Windows executables of the releases is provided by [SignPath.io](https://signpath.io), with a
-certificate from the [SignPath Foundation](https://signpath.org). Thank you to SignPath for supporting open source
-projects with this service: a signed program shows its publisher and lets Windows (SmartScreen) and antivirus software
-check that it was not modified after the build.
+針對各版本的 Windows 執行檔提供免費的程式碼簽章功能[SignPath.io](https://signpath.io)，其中
+來自[SignPath 基金會](https://signpath.org).感謝 SignPath 支持開源
+具備此服務的專案：簽署的程式會顯示其發行者，並允許 Windows（SmartScreen）及防毒軟體
+檢查它在建置後沒有被修改。
 
-*   The files are built from the source of this repository by the GitHub Actions workflows (`.github/workflows/`), then
-    sent to SignPath from the same run: SignPath checks that they come from this repository.
-*   The macOS programs are signed and notarized with the Apple Developer ID of the maintainers.
-*   Check the SHA-256 sums published with each release before running a downloaded binary.
+*   這些檔案是由 GitHub Actions 工作流程從此儲存庫的原始碼建立的 （`.github/workflows/`），然後
+    從同一執行傳送至 SignPath：SignPath 會檢查這些資料是否來自此儲存庫。
+*   macOS 程式會以維護者的 Apple 開發者 ID 簽署並公證。
+*   在執行下載的二進位檔前，請檢查每次發行時發佈的 SHA-256 總和。
 
-## License and source code
+## 授權與原始碼
 
-SCTGDesk is distributed under the [GNU Affero General Public License v3](LICENSE). The source code of every release
-is in this repository, at the tag of that release. If you modify this software and let other people use it over a
-network, section 13 of the license requires you to offer them the corresponding source code of your modified version.
+SCTGDesk 以[GNU Affero 通用公共授權 v3](LICENSE).每個版本的原始碼
+位於該版本的標籤中。如果您修改此軟體並允許他人使用，並透過
+Network，授權條款第 13 節要求你提供他們修改版本的相應原始碼。
 
-## Contributing
+## 貢獻
 
-[Developer manual](https://sctg-development.github.io/sctgdesk-server/) · [CONTRIBUTING.md](CONTRIBUTING.md) ·
-[CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) · [SECURITY.md](SECURITY.md). For general self-hosting questions, the
-[RustDesk documentation](https://rustdesk.com/docs/en/self-host/) also applies.
+[開發者手冊](https://sctg-development.github.io/sctgdesk-server/)·[CONTRIBUTING.md](CONTRIBUTING.md)·[CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md)·[SECURITY.md](SECURITY.md).對於一般的自我託管問題，該[RustDesk 文件](https://rustdesk.com/docs/en/self-host/)同樣適用。
 
-If you like this work, consider giving it a star, or
-[sponsoring it](https://github.com/sponsors/sctg-development).
+如果你喜歡這部作品，不妨給它一顆星，或[贊助 IT](https://github.com/sponsors/sctg-development).
