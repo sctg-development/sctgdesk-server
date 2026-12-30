@@ -124,12 +124,22 @@ pub struct SystemInfo {
     pub ip: Option<String>,
 }
 
-#[derive(Deserialize, Debug, JsonSchema)]
+#[derive(Deserialize, JsonSchema)]
 pub struct LoginRequest {
     pub username: String,
     pub password: String,
     pub id: String,
     pub uuid: String,
+}
+
+/// By hand, without the password and the uuid: a request printed in a log must not give them away.
+impl std::fmt::Debug for LoginRequest {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("LoginRequest")
+            .field("username", &self.username)
+            .field("id", &self.id)
+            .finish_non_exhaustive()
+    }
 }
 
 #[derive(Deserialize, Serialize, Debug, JsonSchema, Clone, Default)]
@@ -693,6 +703,8 @@ pub struct PeersResponse {
 pub struct PeersCountResponse {
     pub total: u32,
 }
+/// What `GET /api/peers` shows of the stored [`SystemInfo`]. The uuid is left out on purpose: the server accepts it as
+/// proof of being the device, so no user may read it.
 #[derive(Serialize, Deserialize, Clone, JsonSchema, Debug, Default)]
 pub struct PeerInfo {
     pub cpu: Option<String>,
@@ -701,9 +713,25 @@ pub struct PeerInfo {
     pub memory: Option<String>,
     pub os: Option<String>,
     pub username: Option<String>,
-    pub uuid: Option<String>,
     pub version: Option<String>,
     pub ip: Option<String>,
+    /// Same value as `hostname`, under the name the RustDesk client reads in its Groups tab.
+    /// Devices do not report it: it is filled by [`PeerInfo::with_device_name`].
+    #[serde(default)]
+    pub device_name: Option<String>,
+}
+
+impl PeerInfo {
+    /// Copies `hostname` into `device_name` before the peer is sent to a client.
+    ///
+    /// `hostname` is kept because other consumers of the API already read it.
+    ///
+    /// Returns the updated information; `device_name` is `None` when the device never
+    /// reported a hostname.
+    pub fn with_device_name(mut self) -> Self {
+        self.device_name = self.hostname.clone();
+        self
+    }
 }
 
 #[derive(Serialize, Deserialize, Clone, JsonSchema)]
@@ -714,6 +742,14 @@ pub struct Peer {
     pub strategy_name: String,
     pub last_online: String,
     pub info: PeerInfo,
+    #[serde(default)]
+    pub user: String,
+    #[serde(default)]
+    pub user_name: String,
+    #[serde(default)]
+    pub device_group_name: String,
+    #[serde(default)]
+    pub note: String,
 }
 
 #[derive(Serialize, Deserialize, Clone, JsonSchema)]
@@ -950,7 +986,7 @@ pub struct UserProfile {
     pub admin: bool,
     /// A `data:image/...;base64,...` URL.
     pub avatar: Option<String>,
-    /// One of `en-US`, `fr-FR`, `de-DE`, `es-ES`, `pt-PT`, `it-IT`, `zh-CN`.
+    /// One of `en-US`, `fr-FR`, `de-DE`, `es-ES`, `pt-PT`, `it-IT`, `zh-CN`, `ru-RU`.
     pub language: Option<String>,
 }
 
@@ -977,6 +1013,8 @@ pub struct ChangePasswordRequest {
 #[derive(Serialize, Debug, JsonSchema)]
 pub struct WebClientResponse {
     pub url: Option<String>,
+    /// hbbs runs with `--logged-in-only`: the web client shows only its login until the user signs in.
+    pub login_required: bool,
 }
 
 /// Answer of `GET /api/client-config`: what a RustDesk client needs to use this server.

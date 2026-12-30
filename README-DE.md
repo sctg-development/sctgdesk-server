@@ -241,6 +241,7 @@ Der Server antwortet auf allen seinen Ports mit`rustdesk-utils doctor <server>`.
 | LOG_FORMAT | HBBS, HBB |**"json"**: ein JSON-Objekt pro Logzeile (`time`,`level`,`target`,`file`,`line`,`msg`); Standard: Text |
 | RUST_LOG | alle | Debug-Level festlegen (Fehler|Warnung|Info|Debug|Trace) |
 | ROCKET_SECRET_KEY | hbbs | Schlüssel, der die Cookies des API-Servers signiert (base64, 64 Bytes). Standard: beim ersten Start generiert in`secret_key.txt`neben der Datenbank |
+| TRUSTED_PROXIES | HBBS, HBBR | Adressen oder Netzwerke (durch Komma getrennt) der Reverse Proxies, deren Reverse Proxies`X-Real-IP`und`X-Forwarded-For`werden auf den WebSocket-Ports angenommen; Standard: keine, siehe[Der Bereitstellungsleitfaden](docs/deployment.md#the-address-of-the-clients-behind-a-proxy)|
 | S3CONFIG_FILE | hbbs | Pfad der Software-Update-Datei (`s3config.toml`) |
 | SINGLE_BANDWIDTH | hbbr | maximale Bandbreite für eine einzelne Verbindung (in Mb/s) |
 | TOTAL_BANDWIDTH | HBBR | maximale Gesamtbandbreite (in Mb/s) |

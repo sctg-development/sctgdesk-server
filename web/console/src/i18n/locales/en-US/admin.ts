@@ -36,6 +36,7 @@ export default {
       "mismatch": "Password and confirm password do not match",
       "addFailed": "Failed to add user",
       "updateFailed": "Failed to update user",
+      "lastAdmin": "The last active administrator can't be deleted, deactivated or demoted. Make another user an administrator first.",
       "activateFailed": "Failed to activate user {name}",
       "deactivateFailed": "Failed to deactivate user {name}",
       "confirmDelete": "Are you sure you want to delete this user?",

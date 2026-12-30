@@ -36,6 +36,7 @@ export default {
       "mismatch": "A palavra-passe e a confirmação não coincidem",
       "addFailed": "Não foi possível adicionar o utilizador",
       "updateFailed": "Não foi possível atualizar o utilizador",
+      "lastAdmin": "O último administrador ativo não pode ser eliminado, desativado nem despromovido. Nomeie primeiro outro administrador.",
       "activateFailed": "Não foi possível ativar o utilizador {name}",
       "deactivateFailed": "Não foi possível desativar o utilizador {name}",
       "confirmDelete": "Tem a certeza de que pretende eliminar este utilizador?",
@@ -47,6 +48,8 @@ export default {
       "update": "Atualizar grupo",
       "name": "Nome do grupo",
       "confirmDelete": "Tem a certeza de que pretende eliminar este grupo?",
+      "notEmpty": "Este grupo ainda tem utilizadores: mova-os para outro grupo antes de o eliminar.",
+      "deleteFailed": "Não foi possível eliminar o grupo.",
       "canConnectTo": "Pode ligar-se a",
       "canBeReachedBy": "Pode ser contactado por"
     },

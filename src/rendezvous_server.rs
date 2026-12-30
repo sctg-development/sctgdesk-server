@@ -450,18 +450,12 @@ impl RendezvousServer {
                     allow_err!(self.handle_tcp_punch_hole_request(addr, ph, key, ws).await);
                     return true;
                 }
-                Some(rendezvous_message::Union::RequestRelay(mut rf)) => {
+                Some(rendezvous_message::Union::RequestRelay(rf)) => {
                     // there maybe several attempt, so sink can be none
                     if let Some(sink) = sink.take() {
                         self.tcp_punch.lock().await.insert(try_into_v4(addr), sink);
                     }
-                    if let Some(peer) = self.pm.get_in_memory(&rf.id).await {
-                        let mut msg_out = RendezvousMessage::new();
-                        rf.socket_addr = AddrMangle::encode(addr).into();
-                        msg_out.set_request_relay(rf);
-                        let peer_addr = peer.read().await.socket_addr;
-                        self.tx.send(Data::Msg(msg_out.into(), peer_addr)).ok();
-                    }
+                    allow_err!(self.handle_relay_request(addr, rf).await);
                     return true;
                 }
                 Some(rendezvous_message::Union::RelayResponse(mut rr)) => {
@@ -647,10 +641,10 @@ impl RendezvousServer {
                     }
                 } else {
                     log::warn!(
-                        "Peer {} uuid mismatch: {:?} vs {:?}",
+                        // the uuids are left out: the server accepts them as proof of being the device
+                        "Peer {} uuid mismatch, asked by {}",
                         id,
-                        rk.uuid,
-                        peer.uuid
+                        addr
                     );
                     drop(peer);
                     return Err(UUID_MISMATCH);
@@ -868,6 +862,91 @@ impl RendezvousServer {
         Ok(())
     }
 
+    /// For limiting abuse, only allow logged in users to control a peer
+    /// if LOGGED_IN_ONLY=Y is set in env or --logged-in-only is passed.
+    /// Every request that `hbbs` passes on to a peer has to go through here.
+    ///
+    /// Returns why the request is refused, None if it is allowed.
+    async fn check_logged_in(token: &str, id: &str) -> ResultType<Option<&'static str>> {
+        if std::env::var("LOGGED_IN_ONLY")
+            .unwrap_or_default()
+            .to_uppercase()
+            != "Y"
+        {
+            return Ok(None);
+        }
+        if token.is_empty() {
+            return Ok(Some(
+                "The connection is not allowed. You have not logged in.",
+            ));
+        }
+        let api_server =
+            std::env::var("API_SERVER").unwrap_or_else(|_| "http://127.0.0.1:21114".to_string());
+        let api_url = api_server + "/api/currentUser";
+        // Without an answer the client would wait forever for a punch hole response.
+        let client = Client::builder().timeout(Duration::from_secs(5)).build()?;
+        let res = match client
+            .post(&api_url)
+            .bearer_auth(token)
+            .json(&json!({ "id": id, "uuid": "uuid" }))
+            .send()
+            .await
+        {
+            Ok(res) => res,
+            Err(err) => {
+                log::error!(
+                    "logged-in-only: cannot reach the API server at {}: {}",
+                    api_url,
+                    err
+                );
+                return Ok(Some(
+                    "The connection is not allowed. The login server is unreachable.",
+                ));
+            }
+        };
+        if !res.status().is_success() {
+            log::debug!("Error: {}", res.status());
+            return Ok(Some("The connection is not allowed. Your session expired."));
+        }
+        match res.json::<serde_json::Value>().await {
+            Ok(response_body) => log::debug!("Username: {}", response_body["name"]),
+            Err(err) => log::debug!(
+                "logged-in-only: unreadable answer of the API server: {}",
+                err
+            ),
+        }
+        Ok(None)
+    }
+
+    /// A controller asks a peer to meet it on the relay.
+    async fn handle_relay_request(
+        &mut self,
+        addr: SocketAddr,
+        mut rf: RequestRelay,
+    ) -> ResultType<()> {
+        let mut msg_out = RendezvousMessage::new();
+        if let Some(refusal) = Self::check_logged_in(&rf.token, &rf.id).await? {
+            log::warn!(
+                "Relay request from {} for peer {} refused: {}",
+                addr,
+                rf.id,
+                refusal
+            );
+            msg_out.set_relay_response(RelayResponse {
+                refuse_reason: refusal.to_owned(),
+                ..Default::default()
+            });
+            return self.send_to_tcp_sync(msg_out, addr).await;
+        }
+        if let Some(peer) = self.pm.get_in_memory(&rf.id).await {
+            rf.socket_addr = AddrMangle::encode(addr).into();
+            msg_out.set_request_relay(rf);
+            let peer_addr = peer.read().await.socket_addr;
+            self.tx.send(Data::Msg(msg_out.into(), peer_addr)).ok();
+        }
+        Ok(())
+    }
+
     #[inline]
     async fn handle_punch_hole_request(
         &mut self,
@@ -890,70 +969,13 @@ impl RendezvousServer {
             });
             return Ok((msg_out, None));
         }
-        // For limiting abuse, only allow logged in users to punch hole
-        // if LOGGED_IN_ONLY=Y is set in env or --logged-in-only is passed
-        if std::env::var("LOGGED_IN_ONLY")
-            .unwrap_or_default()
-            .to_uppercase()
-            == "Y"
-        {
+        if let Some(refusal) = Self::check_logged_in(&ph.token, &ph.id).await? {
             let mut msg_out = RendezvousMessage::new();
-            if !ph.token.is_empty() {
-                let api_server = std::env::var("API_SERVER")
-                    .unwrap_or_else(|_| "http://127.0.0.1:21114".to_string());
-                let api_url = api_server + "/api/currentUser";
-                // Without an answer the client would wait forever for a punch hole response.
-                let client = Client::builder().timeout(Duration::from_secs(5)).build()?;
-                let res = match client
-                    .post(&api_url)
-                    .bearer_auth(ph.token)
-                    .json(&json!({ "id": ph.id, "uuid": "uuid" }))
-                    .send()
-                    .await
-                {
-                    Ok(res) => res,
-                    Err(err) => {
-                        log::error!(
-                            "logged-in-only: cannot reach the API server at {}: {}",
-                            api_url,
-                            err
-                        );
-                        msg_out.set_punch_hole_response(PunchHoleResponse {
-                            other_failure: String::from(
-                                "The connection is not allowed. The login server is unreachable.",
-                            ),
-                            ..Default::default()
-                        });
-                        return Ok((msg_out, None));
-                    }
-                };
-                if res.status().is_success() {
-                    match res.json::<serde_json::Value>().await {
-                        Ok(response_body) => log::debug!("Username: {}", response_body["name"]),
-                        Err(err) => log::debug!(
-                            "logged-in-only: unreadable answer of the API server: {}",
-                            err
-                        ),
-                    }
-                } else {
-                    log::debug!("Error: {}", res.status());
-                    msg_out.set_punch_hole_response(PunchHoleResponse {
-                        other_failure: String::from(
-                            "The connection is not allowed. Your session expired.",
-                        ),
-                        ..Default::default()
-                    });
-                    return Ok((msg_out, None));
-                }
-            } else {
-                msg_out.set_punch_hole_response(PunchHoleResponse {
-                    other_failure: String::from(
-                        "The connection is not allowed. You have not logged in.",
-                    ),
-                    ..Default::default()
-                });
-                return Ok((msg_out, None));
-            }
+            msg_out.set_punch_hole_response(PunchHoleResponse {
+                other_failure: refusal.to_owned(),
+                ..Default::default()
+            });
+            return Ok((msg_out, None));
         }
         let id = ph.id;
         // punch hole request from A, relay to B,
@@ -1442,18 +1464,7 @@ impl RendezvousServer {
         if ws {
             use tokio_tungstenite::tungstenite::handshake::server::{Request, Response};
             let callback = |req: &Request, response: Response| {
-                let headers = req.headers();
-                let real_ip = headers
-                    .get("X-Real-IP")
-                    .or_else(|| headers.get("X-Forwarded-For"))
-                    .and_then(|header_value| header_value.to_str().ok());
-                if let Some(ip) = real_ip {
-                    if ip.contains('.') {
-                        addr = format!("{ip}:0").parse().unwrap_or(addr);
-                    } else {
-                        addr = format!("[{ip}]:0").parse().unwrap_or(addr);
-                    }
-                }
+                addr = crate::client_addr::client_addr(addr, req.headers());
                 Ok(response)
             };
             let ws_stream = tokio_tungstenite::accept_hdr_async(stream, callback).await?;

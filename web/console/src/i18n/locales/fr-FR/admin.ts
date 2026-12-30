@@ -36,6 +36,7 @@ export default {
       "mismatch": "Le mot de passe et sa confirmation ne correspondent pas",
       "addFailed": "Impossible d'ajouter l'utilisateur",
       "updateFailed": "Impossible de mettre à jour l'utilisateur",
+      "lastAdmin": "Le dernier administrateur actif ne peut pas être supprimé, désactivé ni rétrogradé. Nommez d'abord un autre administrateur.",
       "activateFailed": "Impossible d'activer l'utilisateur {name}",
       "deactivateFailed": "Impossible de désactiver l'utilisateur {name}",
       "confirmDelete": "Voulez-vous vraiment supprimer cet utilisateur ?",

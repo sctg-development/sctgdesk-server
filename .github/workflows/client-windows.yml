@@ -376,8 +376,12 @@ jobs:
           S3_BUCKET: ${{ secrets.AWS_S3_BUCKET }}
         run: |
           curl.exe -fsSL -o mc.exe https://dl.min.io/aistor/mc/release/windows-amd64/mc.exe
+          # PowerShell goes on when a program fails: without these lines a refused key gave a green job and no upload
+          if ($LASTEXITCODE -ne 0) { throw "the download of mc failed" }
           .\mc.exe alias set s3release "https://$env:S3_ENDPOINT" "$env:S3_KEY" "$env:S3_SECRET"
+          if ($LASTEXITCODE -ne 0) { throw "the S3 storage refused the credentials" }
           .\mc.exe cp ".\SignOutput\$env:APP_NAME_LOW-$env:VERSION-x86_64.exe" "s3release/$env:S3_BUCKET/$env:APP_NAME_LOW-releases/"
+          if ($LASTEXITCODE -ne 0) { throw "the copy to S3 failed" }
 
   windows-x86:
     name: windows i686 (Sciter)
@@ -615,5 +619,9 @@ jobs:
           S3_BUCKET: ${{ secrets.AWS_S3_BUCKET }}
         run: |
           curl.exe -fsSL -o mc.exe https://dl.min.io/aistor/mc/release/windows-amd64/mc.exe
+          # PowerShell goes on when a program fails: without these lines a refused key gave a green job and no upload
+          if ($LASTEXITCODE -ne 0) { throw "the download of mc failed" }
           .\mc.exe alias set s3release "https://$env:S3_ENDPOINT" "$env:S3_KEY" "$env:S3_SECRET"
+          if ($LASTEXITCODE -ne 0) { throw "the S3 storage refused the credentials" }
           .\mc.exe cp ".\SignOutput\$env:APP_NAME_LOW-$env:VERSION-i686.exe" "s3release/$env:S3_BUCKET/$env:APP_NAME_LOW-releases/"
+          if ($LASTEXITCODE -ne 0) { throw "the copy to S3 failed" }

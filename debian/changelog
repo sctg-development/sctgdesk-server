@@ -1,3 +1,23 @@
+rustdesk-server (1.1.16-sctg.18) UNRELEASED; urgency=high
+
+  * security (GHSA-rhg3-qx3m-8746): passwords, tokens, sign-in codes, uuids of devices and address books were written in the logs, some of them at the default level. Restrict or delete the old logs. Thanks to @noakky for the report.
+  * security (GHSA-prw8-xgrw-p73q): the example s3config.toml held a real secret key, now revoked. The examples hold placeholders, and hbbs refuses them and the old key. Thanks to Ben Quinn for the report.
+  * security: hbbs and hbbr read X-Real-IP and X-Forwarded-For only from the proxies listed in the new setting TRUSTED_PROXIES, which is empty by default. A client could choose its address with them.
+  * api: the system information and heartbeat reports need the id and the uuid of the device to match, so the former id of a machine no longer shows as online.
+
+rustdesk-server (1.1.16-sctg.17) UNRELEASED; urgency=high
+
+  * security (GHSA-2jw6-3xwv-vw3h): a user that was disabled, demoted or deleted kept its access until hbbs was restarted, and a promoted one did not get its new rights. The rights are now read at each request. A deleted default administrator no longer comes back at the next start with its public password. Thanks to @jamesweech for the report and the fix.
+  * api: the last active administrator can no longer be deleted, disabled or demoted.
+  * api: a user with a legacy address book can be deleted.
+  * web console: no empty charts for users who are not administrators, long names stay inside the user menu and no longer hide the actions of the users table, buttons stay readable under the mouse.
+
+rustdesk-server (1.1.16-sctg.16) UNRELEASED; urgency=high
+
+  * security (GHSA-4f4v-m67g-r2xj): --logged-in-only did not cover relay requests, so a client that was not logged in could still reach a registered device through the relay. The login is now checked for them too. Thanks to @manueldeprada for the report and the fix.
+  * security (GHSA-8428-7cjh-qc8w): GET /api/peers returned the uuid of the devices, which the server accepts as proof of being the device. The field is removed from the answer. Thanks to @manueldeprada for the report and the fix.
+  * api: GET /api/peers returns user_name, device_group_name and info.device_name, which the clients show in their list of accessible devices (issue #124). Thanks to @linjianbjfu.
+
 rustdesk-server (1.1.16-sctg.15) UNRELEASED; urgency=medium
 
   * add chinese translation in the web comsole - contribution of jannanyiye

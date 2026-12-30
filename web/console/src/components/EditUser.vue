@@ -161,9 +161,10 @@ function updateUser(): void {
         else {
             alert(t('admin.users.updateFailed'));
         }
-    }).catch(() => {
-        // the API answers with an HTTP error (e.g. 404 for an unknown group): the modal stays open to retry
-        alert(t('admin.users.updateFailed'));
+    }).catch((error) => {
+        // the API answers with an HTTP error (404 for an unknown group, 409 when no active administrator would be
+        // left): the modal stays open to retry
+        alert(t(error?.response?.status === 409 ? 'admin.users.lastAdmin' : 'admin.users.updateFailed'));
     });
 }
 

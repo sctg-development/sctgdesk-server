@@ -51,6 +51,65 @@ pub enum DeleteGroupError {
     Internal,
 }
 
+/// Why a user was not disabled, demoted or deleted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UserChangeError {
+    /// The user, or the group it is moved to, does not exist.
+    NotFound,
+    /// No active administrator would be left, and nothing recreates one.
+    LastAdmin,
+    /// The database failed (details are logged).
+    Internal,
+}
+
+impl From<sqlx::Error> for UserChangeError {
+    fn from(e: sqlx::Error) -> Self {
+        log::error!("cannot change the user: {}", e);
+        UserChangeError::Internal
+    }
+}
+
+/// A change of the status, the role or the existence of a user.
+struct UserChange {
+    tx: sqlx::Transaction<'static, Sqlite>,
+    had_admin: bool,
+}
+
+impl UserChange {
+    /// `IMMEDIATE`: two administrators removing each other at the same time are handled one after the other.
+    async fn begin(pool: &SqlitePool) -> Result<Self, UserChangeError> {
+        let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
+        let had_admin = Self::has_active_admin(&mut tx).await?;
+        Ok(Self { tx, had_admin })
+    }
+
+    async fn has_active_admin(
+        tx: &mut sqlx::Transaction<'static, Sqlite>,
+    ) -> Result<bool, sqlx::Error> {
+        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM user WHERE role = 1 AND status = 1)")
+            .fetch_one(&mut **tx)
+            .await
+    }
+
+    /// Commits, unless it removes the last active administrator. The sessions of a user that is no longer active
+    /// are forgotten: enabling the account again must not revive them.
+    async fn commit(mut self, user_id: &UserId) -> Result<(), UserChangeError> {
+        if self.had_admin && !Self::has_active_admin(&mut self.tx).await? {
+            log::warn!("refused to remove the last active administrator");
+            return Err(UserChangeError::LastAdmin);
+        }
+        sqlx::query(
+            "DELETE FROM api_session WHERE user = ? \
+             AND NOT EXISTS (SELECT 1 FROM user WHERE guid = api_session.user AND status = 1)",
+        )
+        .bind(user_id)
+        .execute(&mut *self.tx)
+        .await?;
+        self.tx.commit().await?;
+        Ok(())
+    }
+}
+
 pub struct Database {
     pub(crate) pool: SqlitePool,
 }
@@ -96,7 +155,7 @@ impl Database {
 
     async fn init_db(pool: &SqlitePool) {
         let mut conn = pool.acquire().await.unwrap();
-        // default admin password is "Hello,world!"
+        // db.sql creates the default admin (password "Hello,world!"), only when there is no user
 
         // run migrations only if the db is empty
         let res = sqlx::query!(
@@ -193,9 +252,11 @@ impl Database {
         }
     }
 
+    /// Forgets the sessions that are too old, and those of users that are disabled or no longer exist.
     pub async fn purge_old_sessions(&self) {
         let res = sqlx::query(sqlx::AssertSqlSafe(format!(
-            "DELETE FROM api_session WHERE created_at < datetime('now', '-{} days')",
+            "DELETE FROM api_session WHERE created_at < datetime('now', '-{} days') \
+             OR NOT EXISTS (SELECT 1 FROM user WHERE guid = api_session.user AND status = 1)",
             Self::SESSION_LIFETIME_DAYS
         )))
         .execute(&self.pool)
@@ -566,125 +627,98 @@ impl Database {
         Some(user_id.0 as UserId)
     }
 
-    /// Delete a user and its address book
-    pub async fn delete_user(&self, uuid: &str) -> Option<()> {
-        let mut tx = self.pool.begin().await.unwrap();
-        let user_id = Uuid::parse_str(uuid);
-        if user_id.is_err() {
-            log::error!("delete user error: {:?}", uuid);
-            return None;
+    /// Delete a user and its address books, and end its sessions. Returns the guid of the user.
+    pub async fn delete_user(&self, uuid: &str) -> Result<UserId, UserChangeError> {
+        let user_id = Uuid::parse_str(uuid)
+            .map_err(|_| {
+                log::error!("delete user error: {:?}", uuid);
+                UserChangeError::NotFound
+            })?
+            .as_bytes()
+            .to_vec();
+        let mut change = UserChange::begin(&self.pool).await?;
+        // the user goes last: ab_legacy has a foreign key on it
+        for statement in [
+            "DELETE FROM ab_legacy WHERE user_guid = ?",
+            "DELETE FROM ab WHERE owner = ?",
+        ] {
+            sqlx::query(statement)
+                .bind(&user_id)
+                .execute(&mut *change.tx)
+                .await?;
         }
-        let user_id = user_id.unwrap().as_bytes().to_vec();
-        let res = sqlx::query!(
-            r#"
-            DELETE FROM
-                user
-            WHERE
-                guid = ?;
-            DELETE FROM
-                ab_legacy
-            WHERE
-                user_guid = ?;
-            DELETE FROM
-                ab
-            WHERE
-                owner = ?;
-        "#,
-            user_id,
-            user_id,
-            user_id
+        let deleted = sqlx::query("DELETE FROM user WHERE guid = ?")
+            .bind(&user_id)
+            .execute(&mut *change.tx)
+            .await?
+            .rows_affected();
+        if deleted == 0 {
+            return Err(UserChangeError::NotFound);
+        }
+        change.commit(&user_id).await?;
+        Ok(user_id)
+    }
+
+    /// Stores what a device says about itself.
+    ///
+    /// The clients send no session with it, only their id and their uuid. Both have to match: the uuid is the only
+    /// secret of the two, but a machine keeps it when its id changes, and its former ids must not be updated.
+    ///
+    /// # Returns
+    /// `None` when no device has this id and this uuid.
+    pub async fn update_systeminfo(&self, mut systeminfo: utils::SystemInfo) -> Option<()> {
+        let id = systeminfo.id.clone()?;
+        let uuid = BASE64_STANDARD.decode(systeminfo.uuid.as_ref()?).ok()?;
+        let mut tx = self
+            .pool
+            .begin()
+            .await
+            .map_err(|e| log::error!("update_systeminfo: {}", e))
+            .ok()?;
+        let old = sqlx::query!(
+            r#"SELECT info as "info!: String" FROM peer WHERE uuid = ? AND id = ?"#,
+            uuid,
+            id
+        )
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(|e| log::error!("update_systeminfo: {}", e))
+        .ok()??;
+        // hbbs wrote the address, the device does not know it
+        systeminfo.ip = rocket::serde::json::from_str::<utils::SystemInfo>(&old.info)
+            .ok()
+            .and_then(|old| old.ip);
+        let info = rocket::serde::json::to_string(&systeminfo).ok()?;
+        sqlx::query!(
+            r#"UPDATE peer SET info = ? WHERE uuid = ? AND id = ?"#,
+            info,
+            uuid,
+            id
         )
         .execute(&mut *tx)
         .await
+        .map_err(|e| log::error!("update_systeminfo: {}", e))
+        .ok()?;
+        tx.commit().await.ok()
+    }
+
+    /// Records that a device is online. As in [`Self::update_systeminfo`], its id and its uuid both have to match.
+    ///
+    /// # Returns
+    /// `None` when no device has this id and this uuid.
+    pub async fn update_heartbeat(&self, heartbeat: utils::HeartbeatRequest) -> Option<()> {
+        let uuid = BASE64_STANDARD.decode(&heartbeat.uuid).ok()?;
+        let updated = sqlx::query!(
+            r#"UPDATE peer SET last_online = current_timestamp WHERE uuid = ? AND id = ?"#,
+            uuid,
+            heartbeat.id
+        )
+        .execute(&self.pool)
+        .await
+        .map_err(|e| log::error!("update_heartbeat: {}", e))
         .ok()?
         .rows_affected();
-        tx.commit().await.ok()?;
-        if res == 0 {
-            return None;
-        }
-        Some(())
-    }
-
-    pub async fn update_systeminfo(&self, systeminfo: utils::SystemInfo) -> Option<()> {
-        let mut tx = self.pool.begin().await.unwrap();
-        let mut systeminfo = systeminfo;
-        let uuid = systeminfo.uuid.clone().unwrap();
-
-        let uuid_decoded = BASE64_STANDARD.decode(uuid);
-        if uuid_decoded.is_ok() {
-            let uuid_decoded = uuid_decoded.unwrap();
-            log::debug!(
-                "uuid_decoded: {:?} {:?}",
-                uuid_decoded,
-                String::from_utf8(uuid_decoded.clone())
-            );
-            // get old info (if any for keeping ip setted by hbbs)
-            let res = sqlx::query!(
-                r#"SELECT info as "info!: String" FROM peer WHERE uuid = ?"#,
-                uuid_decoded
-            )
-            .fetch_one(&mut *tx)
-            .await;
-            if res.is_err() {
-                log::debug!("peer select error: {:?}", res);
-                return None;
-            } else {
-                let res = res.unwrap();
-                let old_systeminfo: utils::SystemInfo =
-                    rocket::serde::json::from_str(&res.info).unwrap();
-                systeminfo.ip = old_systeminfo.ip.clone();
-            }
-            let systeminfo_string = rocket::serde::json::to_string(&systeminfo).unwrap();
-            log::debug!("systeminfo_string: {:?}", systeminfo_string);
-            let res = sqlx::query!(
-                r#"UPDATE peer SET info = ? WHERE uuid = ?"#,
-                systeminfo_string,
-                uuid_decoded
-            )
-            .execute(&mut *tx)
-            .await
-            .ok()?
-            .rows_affected();
-            tx.commit().await.ok()?;
-            if res == 0 {
-                return None;
-            } else {
-                return Some(());
-            }
-        }
-        Some(())
-    }
-
-    pub async fn update_heartbeat(&self, heartbeat: utils::HeartbeatRequest) -> Option<()> {
-        let uuid = heartbeat.uuid.clone();
-        let uuid_decoded = BASE64_STANDARD.decode(uuid);
-        if uuid_decoded.is_ok() {
-            let uuid_decoded = uuid_decoded.unwrap();
-            log::debug!(
-                "uuid_decoded: {:?} {:?}",
-                uuid_decoded,
-                String::from_utf8(uuid_decoded.clone())
-            );
-            let res = sqlx::query!(
-                r#"UPDATE peer SET last_online = current_timestamp WHERE uuid = ?"#,
-                uuid_decoded
-            )
-            .execute(&self.pool)
-            .await;
-            if res.is_err() {
-                log::debug!("update_heartbeat error: {:?}", res);
-                return None;
-            }
-            let res = res.unwrap().rows_affected();
-
-            if res == 0 {
-                return None;
-            } else {
-                log::debug!("update_heartbeat row affected: {:?}", res);
-                return Some(());
-            }
-        }
-        None
+        (updated > 0).then_some(())
     }
 
     /// Finds, or creates, the local account of a person who signed in with a provider.
@@ -919,7 +953,6 @@ impl Database {
         let mut ab_peers = Vec::new();
         for row in res {
             let ab_peer: AbPeer = rocket::serde::json::from_str(&row.info).unwrap();
-            log::debug!("ab_peer: {:?}", ab_peer);
             ab_peers.push(ab_peer);
         }
         Some(ab_peers)
@@ -1203,33 +1236,21 @@ impl Database {
     /// Change user status
     /// if status is 1, the user is active
     /// if status is 0, the user is inactive
-    pub async fn user_change_status(&self, uuid: &str, status: u32) -> Option<()> {
-        let mut conn = self.pool.acquire().await.unwrap();
-        let guid = Uuid::parse_str(uuid);
-        if guid.is_err() {
-            log::error!("change_user_status error: {:?}", guid);
-            return None;
-        }
-        let guid = guid.unwrap().as_bytes().to_vec();
-        let res = sqlx::query!(
-            r#"
-            UPDATE
-                user
-            SET
-                status = ?
-            WHERE
-                guid = ?
-        "#,
-            status,
-            guid
-        )
-        .execute(&mut *conn)
-        .await;
-        if res.is_err() {
-            log::error!("change_user_status error: {:?}", res);
-            return None;
-        }
-        Some(())
+    pub async fn user_change_status(&self, uuid: &str, status: u32) -> Result<(), UserChangeError> {
+        let guid = Uuid::parse_str(uuid)
+            .map_err(|e| {
+                log::error!("change_user_status error: {:?}", e);
+                UserChangeError::NotFound
+            })?
+            .as_bytes()
+            .to_vec();
+        let mut change = UserChange::begin(&self.pool).await?;
+        sqlx::query("UPDATE user SET status = ? WHERE guid = ?")
+            .bind(status)
+            .bind(&guid)
+            .execute(&mut *change.tx)
+            .await?;
+        change.commit(&guid).await
     }
 
     /// Writes a consistent copy of the database to `path`, which must not exist (`VACUUM INTO`): safe while
@@ -1336,8 +1357,8 @@ impl Database {
         &self,
         user_id: UserId,
         user_parameters: UpdateUserRequest,
-    ) -> Option<()> {
-        let mut conn = self.pool.acquire().await.unwrap();
+    ) -> Result<(), UserChangeError> {
+        let mut change = UserChange::begin(&self.pool).await?;
         let mut query = "UPDATE user SET ".to_string();
         let mut query_params = Vec::new();
         if user_parameters.name.is_some() && user_parameters.name.clone().unwrap().len() > 0 {
@@ -1383,26 +1404,18 @@ impl Database {
         {
             let group_exists = sqlx::query("SELECT guid FROM grp WHERE name = ?")
                 .bind(group_name)
-                .fetch_optional(&mut *conn)
-                .await;
-            match group_exists {
-                Ok(Some(_)) => {
-                    query.push_str("grp = (SELECT guid FROM grp WHERE name = ?), ");
-                    query_params.push(group_name.to_string());
-                }
-                Ok(None) => {
-                    log::error!("user_update: the group {:?} does not exist", group_name);
-                    return None;
-                }
-                Err(e) => {
-                    log::error!("user_update error: {:?}", e);
-                    return None;
-                }
+                .fetch_optional(&mut *change.tx)
+                .await?;
+            if group_exists.is_none() {
+                log::error!("user_update: the group {:?} does not exist", group_name);
+                return Err(UserChangeError::NotFound);
             }
+            query.push_str("grp = (SELECT guid FROM grp WHERE name = ?), ");
+            query_params.push(group_name.to_string());
         }
         // Nothing to change (e.g. only empty fields were sent): "UPDATE user WHERE ..." would be invalid SQL.
         if query_params.is_empty() {
-            return Some(());
+            return Ok(());
         }
         // remove the trailing ", " of the last assignment
         query.pop();
@@ -1415,12 +1428,8 @@ impl Database {
         for param in query_params {
             res = res.bind(param);
         }
-        let res = res.bind(user_id).execute(&mut *conn).await;
-        if res.is_err() {
-            log::error!("user_update error: {:?}", res);
-            return None;
-        }
-        Some(())
+        res.bind(&user_id).execute(&mut *change.tx).await?;
+        change.commit(&user_id).await
     }
 
     pub async fn get_all_peers(&self) -> Option<Vec<Peer>> {
@@ -1428,14 +1437,20 @@ impl Database {
         let res = sqlx::query!(
             r#"
             SELECT
-                guid,
-                id,
-                uuid,
-                status,
-                info as "info!: String",
-                last_online  as "last_online!: String"
+                p.guid,
+                p.id,
+                p.uuid,
+                p.status,
+                p.info as "info!: String",
+                p.last_online as "last_online!: String",
+                p."user" as "user_guid: Vec<u8>",
+                p.note as "note: String",
+                u.name as "user_name: String",
+                g.name as "device_group_name: String"
             FROM
-                peer
+                peer p
+            LEFT JOIN "user" u ON p."user" = u.guid
+            LEFT JOIN grp g ON u.grp = g.guid
         "#
         )
         .fetch_all(&mut *conn)
@@ -1451,13 +1466,18 @@ impl Database {
                 return None;
             }
             let peer_info = peer_info.unwrap();
+            let user = row.user_guid.and_then(guid_into_uuid).unwrap_or_default();
             peers.push(Peer {
                 id: row.id,
                 guid: uuid,
-                info: peer_info,
+                info: peer_info.with_device_name(),
                 last_online: row.last_online.into(),
                 status: row.status as i32,
                 strategy_name: "-".to_string(),
+                user,
+                user_name: row.user_name.unwrap_or_default(),
+                device_group_name: row.device_group_name.unwrap_or_default(),
+                note: row.note.unwrap_or_default(),
             });
         }
         Some(peers)
@@ -2135,8 +2155,20 @@ impl Database {
         use sqlx::Row;
         let marks = vec!["?"; groups.len()].join(",");
         let sql = format!(
-            r#"SELECT guid, id, status, info, last_online FROM peer
-               WHERE "user" = ? OR "user" IN (SELECT guid FROM "user" WHERE grp IN ({}))"#,
+            r#"SELECT
+                   p.guid,
+                   p.id,
+                   p.status,
+                   p.info,
+                   p.last_online,
+                   p."user" AS user_guid,
+                   p.note,
+                   u.name AS user_name,
+                   g.name AS device_group_name
+               FROM peer p
+               LEFT JOIN "user" u ON p."user" = u.guid
+               LEFT JOIN grp g ON u.grp = g.guid
+               WHERE p."user" = ? OR p."user" IN (SELECT guid FROM "user" WHERE grp IN ({}))"#,
             if groups.is_empty() {
                 "NULL"
             } else {
@@ -2160,13 +2192,24 @@ impl Database {
                 }
             };
             let last_online: String = row.get("last_online");
+            let user = row
+                .get::<Option<Vec<u8>>, _>("user_guid")
+                .and_then(guid_into_uuid)
+                .unwrap_or_default();
+            let user_name: Option<String> = row.get("user_name");
+            let device_group_name: Option<String> = row.get("device_group_name");
+            let note: Option<String> = row.get("note");
             peers.push(Peer {
                 id: row.get("id"),
                 guid: guid_into_uuid(row.get::<Vec<u8>, _>("guid")).unwrap_or_default(),
-                info: peer_info,
+                info: peer_info.with_device_name(),
                 last_online: last_online.into(),
                 status: row.get::<i64, _>("status") as i32,
                 strategy_name: "-".to_string(),
+                user,
+                user_name: user_name.unwrap_or_default(),
+                device_group_name: device_group_name.unwrap_or_default(),
+                note: note.unwrap_or_default(),
             });
         }
         Some(peers)

@@ -66,12 +66,15 @@ EOF
 	  fi
 	  if [ ! -f /var/lib/rustdesk-server/s3config.toml ]; then
 		cat > /var/lib/rustdesk-server/s3config.toml <<EOF
+# Example: until AccessKey and SecretKey are replaced, hbbs gives no download link.
+# Use a key that can only read the bucket.
 [s3config]
-Endpoint = "https://compat.objectstorage.eu-london-1.oraclecloud.com"
-Region = "eu-london-1"
-AccessKey = "c324ead11faa0d87337c07ddc4a1129fab76188d"
-SecretKey = "GJurV55f/LD36kjZFpchZMj/uvgTqxHyFkBchUUa8KA="
-Bucket = "aezoz24elapn"
+Page = "https://github.com/rustdesk/rustdesk/releases/latest"
+Endpoint = "https://s3.example.org"
+Region = "us-east-1"
+AccessKey = "your_access_key"
+SecretKey = "your_secret_key"
+Bucket = "your_bucket"
 Windows64Key = "master/sctgdesk-releases/sctgdesk-1.2.4-x86_64.exe"
 Windows32Key = "master/sctgdesk-releases/sctgdesk-1.2.4-i686.exe"
 OSXKey = "master/sctgdesk-releases/sctgdesk-1.2.4.dmg"
