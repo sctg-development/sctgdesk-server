@@ -4,7 +4,7 @@ use hbb_common::{
     bytes::Bytes,
     log,
     rendezvous_proto::*,
-    tokio::sync::{Mutex, RwLock},
+    tokio::sync::{mpsc, Mutex, RwLock},
     ResultType,
 };
 use serde_derive::{Deserialize, Serialize};
@@ -29,6 +29,14 @@ pub(crate) struct PeerInfo {
     pub(crate) ip: String,
 }
 
+/// The connection of a peer that registered over WebSocket or TCP: it has no UDP address to write to.
+#[derive(Clone)]
+pub(crate) struct PeerStream {
+    /// Tells this connection from an older or a newer one of the same peer.
+    pub(crate) id: u64,
+    pub(crate) tx: mpsc::Sender<RendezvousMessage>,
+}
+
 pub(crate) struct Peer {
     pub(crate) socket_addr: SocketAddr,
     pub(crate) last_reg_time: Instant,
@@ -39,6 +47,7 @@ pub(crate) struct Peer {
     pub(crate) info: PeerInfo,
     // pub(crate) disabled: bool,
     pub(crate) reg_pk: (u32, Instant), // how often register_pk
+    pub(crate) stream: Option<PeerStream>, // None: registered over UDP
 }
 
 impl Default for Peer {
@@ -53,6 +62,7 @@ impl Default for Peer {
             // user: None,
             // disabled: false,
             reg_pk: (0, get_expired_time()),
+            stream: None,
         }
     }
 }

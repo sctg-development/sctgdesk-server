@@ -16,7 +16,8 @@ use tokio_tungstenite::tungstenite::http::HeaderMap;
 /// The address of the client of a WebSocket connection accepted from `peer`.
 ///
 /// It is `peer` itself, unless `peer` is a trusted proxy that names the client in `X-Real-IP` or `X-Forwarded-For`.
-/// The port of the client is then unknown, and 0.
+/// The port of the client is then unknown, and the one of the proxy is kept: with 0, two clients behind the same address
+/// would share an entry of `tcp_punch` and get each other's answers.
 pub fn client_addr(peer: SocketAddr, headers: &HeaderMap) -> SocketAddr {
     let trusted = trusted_proxies();
     if !is_trusted(peer.ip(), trusted)
@@ -121,7 +122,7 @@ fn resolve(peer: SocketAddr, headers: &HeaderMap, trusted: &[IpNetwork]) -> Sock
         (Some(_), Some(_)) => None,
         (a, b) => a.or(b),
     };
-    client.map_or(peer, |ip| SocketAddr::new(ip, 0))
+    client.map_or(peer, |ip| SocketAddr::new(ip, peer.port()))
 }
 
 #[cfg(test)]
@@ -161,14 +162,14 @@ mod tests {
     #[test]
     fn a_trusted_proxy_names_the_client() {
         for header in ["X-Real-IP", "X-Forwarded-For"] {
-            assert_eq!(found(PROXY, &[(header, "192.0.2.1")]), "192.0.2.1:0");
-            assert_eq!(found(PROXY, &[(header, "192.0.2.1:4711")]), "192.0.2.1:0");
-            assert_eq!(found(PROXY, &[(header, "2001:db8::1")]), "[2001:db8::1]:0");
+            assert_eq!(found(PROXY, &[(header, "192.0.2.1")]), "192.0.2.1:5000");
+            assert_eq!(found(PROXY, &[(header, "192.0.2.1:4711")]), "192.0.2.1:5000");
+            assert_eq!(found(PROXY, &[(header, "2001:db8::1")]), "[2001:db8::1]:5000");
             assert_eq!(found(PROXY, &[(header, "not an address")]), PROXY);
         }
         assert_eq!(
             found("[::ffff:127.0.0.1]:5000", &[("X-Real-IP", "192.0.2.1")]),
-            "192.0.2.1:0"
+            "192.0.2.1:5000"
         );
         assert_eq!(found(PROXY, &[]), PROXY);
     }
@@ -181,11 +182,11 @@ mod tests {
             ("X-Forwarded-For", "203.0.113.7"),
             ("X-Forwarded-For", "192.0.2.1"),
         ];
-        assert_eq!(found(PROXY, &one), "192.0.2.1:0");
-        assert_eq!(found(PROXY, &two), "192.0.2.1:0");
+        assert_eq!(found(PROXY, &one), "192.0.2.1:5000");
+        assert_eq!(found(PROXY, &two), "192.0.2.1:5000");
         // two proxies in a row
         let chain = [("X-Forwarded-For", "203.0.113.7, 192.0.2.1, 10.0.0.3")];
-        assert_eq!(found(PROXY, &chain), "192.0.2.1:0");
+        assert_eq!(found(PROXY, &chain), "192.0.2.1:5000");
     }
 
     #[test]
@@ -196,13 +197,13 @@ mod tests {
         ];
         assert_eq!(found(PROXY, &forged), PROXY);
         let same = [("X-Real-IP", "192.0.2.1"), ("X-Forwarded-For", "192.0.2.1")];
-        assert_eq!(found(PROXY, &same), "192.0.2.1:0");
+        assert_eq!(found(PROXY, &same), "192.0.2.1:5000");
         // the inner proxy only knows the outer one
         let inner = [
             ("X-Real-IP", "10.0.0.3"),
             ("X-Forwarded-For", "192.0.2.1, 10.0.0.3"),
         ];
-        assert_eq!(found(PROXY, &inner), "192.0.2.1:0");
+        assert_eq!(found(PROXY, &inner), "192.0.2.1:5000");
     }
 
     #[test]

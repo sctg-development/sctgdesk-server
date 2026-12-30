@@ -40,6 +40,11 @@ request, and plain HTTP to the API. They exist because each of these failed in p
 | `a_device_report_needs_both_its_id_and_its_uuid` | a system information or heartbeat report changed every device with the uuid, former ids of the machine included; without uuid it made the handler panic |
 | `the_debug_log_holds_no_secret` | `RUST_LOG=debug` wrote passwords, tokens, uuids and address books in the log; at the default level Rocket also quoted unreadable bodies (a password) and the queries of the URLs (the code of a sign-in) |
 | `the_address_in_a_header_is_only_read_from_a_trusted_proxy` | any client could choose its address with `X-Real-IP` on the WebSocket port |
+| `a_device_on_websocket_is_reached_from_tcp_and_websocket` | a device with "Use WebSocket" registered but was never reached (`hbbs` wrote to it over UDP), and two WebSocket controllers behind one address got each other's answers |
+| `a_device_on_tcp_is_reached` | the same with "Disable UDP", on the encrypted connection |
+| `a_device_moves_between_connections_and_udp` | an old connection, or a request without the uuid and key, that takes a device offline or moves it |
+| `an_id_change_leaves_the_connection_of_the_device_alone` | a device that is no longer reached after it changed its id, because the short connection of the request took the place of its own |
+| `a_device_on_websocket_stays_online_as_long_as_it_answers_the_heartbeats` | the connection of a device closed after 30 s, or a dead one that stays online (this test takes 50 s) |
 | `a_session_survives_a_restart` | every restart of `hbbs` logged all users out (the sessions were only in memory); also checks `/api/device-group/accessible` and that a logout is final |
 | `disabling_demoting_or_deleting_a_user_applies_at_once` | the rights of a session were read once, at the login: a disabled, demoted or deleted user kept them until the next restart |
 | `a_deleted_default_admin_does_not_come_back` | every start recreated the default administrator, with its public password, if it had been deleted; also checks that the last administrator cannot be deleted |
