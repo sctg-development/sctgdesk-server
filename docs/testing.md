@@ -32,6 +32,8 @@ request, and plain HTTP to the API. They exist because each of these failed in p
 | `the_web_client_is_told_whether_a_login_is_required` | a web client that offers to connect although `hbbs` refuses signed-out users |
 | `key_exchange_works_with_the_official_client_logic` | a change that breaks the official client's handshake |
 | `hbbr_pairs_two_ends_that_arrive_together` | when both ends of a session reached `hbbr` at the same moment, it stored both and paired neither |
+| `the_device_of_a_user_opens_the_online_states_to_its_address`, `a_token_opens_the_online_states_to_the_address_it_comes_from` | with `--online-logged-in-only`, a stranger learns who is online, also after registering a device or once the account is disabled, or a logged-in user does not |
+| `the_online_states_are_closed_on_websocket_too` | the same question on the WebSocket port, which the web client uses, answered to everybody |
 | `a_group_is_deleted_only_when_it_has_no_user` | deleting a group answered 200 whatever happened and left its users pointing at a group that no longer exists; it now needs no body, answers 404 / 409 |
 | `a_device_changes_its_id_and_keeps_its_record` | "Change ID" in the client always answered "Invalid format" |
 | `an_id_change_is_refused_without_changing_anything` | an id change with another uuid, to a taken or invalid id, or too often |

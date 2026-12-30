@@ -69,6 +69,11 @@ where
             .await
             .ok_or(Outcome::Forward(Status::Unauthorized)));
 
+        // X-Real-IP if there is one: whoever forges it already has a session
+        if let Some(ip) = request.client_ip() {
+            crate::signed_in::record(ip);
+        }
+
         let authenticated_user = AuthenticatedUser {
             info,
             _ph: PhantomData,
