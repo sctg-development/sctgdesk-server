@@ -218,6 +218,38 @@ WEB_LAUNCH_JS = """// ===== launch from the web console (client/branding.py) ===
 
 """
 
+# Which devices of a list are online: a TODO in the web client of 1.2.5, so all of them showed as offline. The browser asks
+# hbbs on its WebSocket; the answer has one bit per id, the first one in the highest bit.
+WEB_ONLINE_JS = """export async function queryOnlines(value) {
+  try {
+    const ids = JSON.parse(value);
+    const states = await queryOnlineStates(ids);
+    const isOnline = (_, i) => (states[i >> 3] & (0x80 >> (i & 7))) !== 0;
+    onRegisteredEvent(JSON.stringify({
+      name: 'callback_query_onlines',
+      onlines: ids.filter(isOnline).join(','),
+      offlines: ids.filter((id, i) => !isOnline(id, i)).join(','),
+    }));
+  } catch (e) {
+    console.log('Failed to query the online states', e); // the list keeps the states that it has
+  }
+}"""
+
+WEB_ONLINE_TS = """export async function queryOnlineStates(peers: string[]): Promise<Uint8Array> {
+  const ws = new Websock(getDefaultUri(), true);
+  try {
+    await ws.open();
+    ws.sendRendezvous({ online_request: { id: "", peers } });
+    const msg = (await ws.next()) as rendezvous.RendezvousMessage;
+    if (!msg.online_response) throw "Unexpected answer";
+    return msg.online_response.states;
+  } finally {
+    ws.close();
+  }
+}
+
+"""
+
 
 def web_rules_for(cfg):
     """The web client of upstream (flutter/web/js, see apply.sh) and our landing page (flutter/web/client.html)."""
@@ -261,6 +293,12 @@ def web_rules_for(cfg):
         # started with --logged-in-only answered "You have not logged in."
         Rule(['flutter/web/js/src/connection.ts'], 'token: localStorage.getItem("access_token") || undefined,',
              'token: localStorage.getItem("option:local:access_token") || localStorage.getItem("access_token") || undefined,'),
+        # The online states of the device lists
+        Rule(['flutter/web/js/src/globals.js'], 'import Connection from "./connection";\nimport PORT',
+             'import Connection from "./connection";\nimport { queryOnlineStates } from "./connection";\nimport PORT'),
+        Rule(['flutter/web/js/src/globals.js'], 'export function queryOnlines(value) {\n  // TODO: implement this\n}', WEB_ONLINE_JS),
+        Rule([ts], 'testDelay();\n\nfunction getDefaultUri(',
+             'testDelay();\n\n' + WEB_ONLINE_TS + 'function getDefaultUri('),
         # Without an "api-server" option (a fresh browser) the web client asks admin.rustdesk.com for the login options,
         # so the OAuth2 buttons never show: the API server of the brand is the default
         Rule(['flutter/web/js/src/globals.js'], "  return 'https://admin.rustdesk.com';\n}",
