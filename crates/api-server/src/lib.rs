@@ -74,7 +74,7 @@ use base64::prelude::{Engine as _, BASE64_STANDARD};
 use rocket::{
     self, figment::Figment, get, post, response::status, serde::json::Json, Build, Rocket, State,
 };
-pub use state::{ApiState, UserPasswordInfo};
+pub use state::{signed_in, ApiState, UserPasswordInfo};
 use utils::{
     include_png_as_base64, unwrap_or_return, uuid_into_guid, AbTagRenameRequest, AddUserRequest,
     AddressBook, DeleteUserRequest, EnableUserRequest, GroupsResponse, OidcSettingsResponse,
