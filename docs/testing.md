@@ -44,8 +44,8 @@ request, and plain HTTP to the API. They exist because each of these failed in p
 `hbbs` listens on fixed ports (21115, 21116, 21118), so these tests run one after the other and need the ports free:
 stop a local `hbbs` first.
 
-They are checked to fail without the fixes: with the previous code the first four fail (the server aborts, no
-answer within 15 s, or a missing field). The last one is a guard and passes on both.
+They are checked to fail without the fixes: with the previous code each one fails for the reason given in its row.
+`key_exchange_works_with_the_official_client_logic` is a guard and passes on both.
 
 This does not replace a test with a released official client, which is still done by hand after an upstream sync or a
 change in `rendezvous_server.rs`.

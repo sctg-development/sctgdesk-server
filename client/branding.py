@@ -203,7 +203,7 @@ WEB_LAUNCH_JS = """// ===== launch from the web console (client/branding.py) ===
     }
     if (id) {
       localStorage.setItem('last_remote_id', id); // pre-fills the id field of the connection page
-      localStorage.setItem('launch-connect', 'Y'); // read once by the connection page, which then connects
+      localStorage.setItem('launch-connect', 'Y'); // read once by the connection page, which then asks whether to connect
     }
     if (token || id || user) {
       query.delete('id');
