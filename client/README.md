@@ -60,6 +60,13 @@ client itself becomes `sctgdesk.html`. `branding.py --web` points the browser at
 ports 21120 and 21121 of a reverse proxy in front of `hbbs` 21118 and `hbbr` 21119), replaces the default servers and
 key of upstream, and fails if one is left. The workflow is `.github/workflows/client-web.yml`.
 
+## Login first
+
+With `hbbs --logged-in-only` a signed-out user cannot connect to anything. The web client then opens on
+`web-overlay/flutter/lib/web/login_gate.dart`, which `branding.py --web` puts in front of the home page: it reads
+`login_required` of `GET /api/webclient` and shows only the login until there is a session. When the field is false
+or missing (older server), or without an answer within 5 seconds, the page is the usual one.
+
 ## Launch from the web console
 
 The console opens the web client with `<WEB_CLIENT_URL>?id=<device>#access_token=<token>&user_name=<name>`. The web
