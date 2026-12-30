@@ -218,6 +218,16 @@ read-write or admin rules per user or group). The default `admin` is only create
 deleted it does not come back, and the last active administrator cannot be deleted, disabled or demoted. The API reference is at `/api/doc/` and in
 [REST API](api.md).
 
+### When a device changes its id
+
+"Change ID" in the client renames the device on the server: it keeps its key, its owner and its groups. The request holds
+no signature, so `hbbs` accepts it only with the uuid of the device and from the address the device last registered from.
+A device that has just changed network has to register again first, and one that reaches `hbbs` over IPv4 for one and IPv6
+for the other is refused.
+
+The address books and the history of the connections keep the former id: edit the entries by hand. The former id is free
+again, so another device can take it, and an entry that was not edited would then lead to that device.
+
 ## Login with OpenID Connect and OAuth2
 
 Providers are listed in a TOML file (`oauth2.toml` is a commented example) named by `OAUTH2_CONFIG_FILE`:
@@ -353,5 +363,6 @@ with a released official client.
 | only the relayed connection works | UDP 21116 is not open, or `ALWAYS_USE_RELAY=Y` |
 | "You have not logged in." | the client has no token: it must log in (a web client needs the account of the API server of its own build) |
 | "Your session expired." | the token is unknown to the API server: log in again; check that `--api-port` matches the API |
+| "Change ID" answers "Not available" or "Unknown error" | "Not available": the new id is taken. "Unknown error": `hbbs` did not recognise the device, see [When a device changes its id](#when-a-device-changes-its-id) |
 | web client cannot connect | the proxy's log; certificates; 21120 and 21121 open; the `Host` header |
 | nothing in `hbbs`'s log | set `RUST_LOG=debug`; the WebSocket rendezvous requests are not logged by `hbbs` |

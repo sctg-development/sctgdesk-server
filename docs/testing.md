@@ -33,6 +33,9 @@ request, and plain HTTP to the API. They exist because each of these failed in p
 | `key_exchange_works_with_the_official_client_logic` | a change that breaks the official client's handshake |
 | `hbbr_pairs_two_ends_that_arrive_together` | when both ends of a session reached `hbbr` at the same moment, it stored both and paired neither |
 | `a_group_is_deleted_only_when_it_has_no_user` | deleting a group answered 200 whatever happened and left its users pointing at a group that no longer exists; it now needs no body, answers 404 / 409 |
+| `a_device_changes_its_id_and_keeps_its_record` | "Change ID" in the client always answered "Invalid format" |
+| `an_id_change_is_refused_without_changing_anything` | an id change with another uuid, to a taken or invalid id, or too often |
+| `an_id_change_is_refused_from_another_address` | an id change with the right uuid from an address the device did not register from |
 | `the_uuid_of_a_device_is_not_given_to_any_user` | `GET /api/peers` gave the uuid of a device to every user who could see it, and the server accepts it as proof of being the device |
 | `a_device_report_needs_both_its_id_and_its_uuid` | a system information or heartbeat report changed every device with the uuid, former ids of the machine included; without uuid it made the handler panic |
 | `the_debug_log_holds_no_secret` | `RUST_LOG=debug` wrote passwords, tokens, uuids and address books in the log; at the default level Rocket also quoted unreadable bodies (a password) and the queries of the URLs (the code of a sign-in) |
