@@ -183,6 +183,11 @@ that a device is itself, so list a proxy **only if it sets one of these headers 
 client sent**. The HAProxy example above does not: its WebSocket frontends forward the bytes without reading them. When
 the two headers disagree, neither is believed.
 
+Devices that use WebSocket ("Use WebSocket" in the client) register through the proxy too. With an untrusted proxy they
+all have its address, and `hbbs` accepts about 30 registrations a minute and 300 different devices a day from one address:
+with more than a few such devices, `TRUSTED_PROXIES` is needed. The proxy must also keep an idle WebSocket open for more
+than 15 s, the time between two heartbeats.
+
 Up to 1.1.16-sctg.17 these headers were believed from any client. If your proxy sets them, add `TRUSTED_PROXIES` when you
 upgrade; otherwise `hbbs` says once in its log that it ignores them.
 

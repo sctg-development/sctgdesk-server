@@ -163,8 +163,14 @@ mod tests {
     fn a_trusted_proxy_names_the_client() {
         for header in ["X-Real-IP", "X-Forwarded-For"] {
             assert_eq!(found(PROXY, &[(header, "192.0.2.1")]), "192.0.2.1:5000");
-            assert_eq!(found(PROXY, &[(header, "192.0.2.1:4711")]), "192.0.2.1:5000");
-            assert_eq!(found(PROXY, &[(header, "2001:db8::1")]), "[2001:db8::1]:5000");
+            assert_eq!(
+                found(PROXY, &[(header, "192.0.2.1:4711")]),
+                "192.0.2.1:5000"
+            );
+            assert_eq!(
+                found(PROXY, &[(header, "2001:db8::1")]),
+                "[2001:db8::1]:5000"
+            );
             assert_eq!(found(PROXY, &[(header, "not an address")]), PROXY);
         }
         assert_eq!(

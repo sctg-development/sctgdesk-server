@@ -2537,7 +2537,11 @@ async fn a_device_on_tcp_is_reached() {
         .send(&register_pk_msg("111111111", "uuid-a", "pk-a"))
         .await
         .unwrap();
-    device.next_timeout(5_000).await.expect("no answer").unwrap();
+    device
+        .next_timeout(5_000)
+        .await
+        .expect("no answer")
+        .unwrap();
     let mut controller = ws_connect("198.51.100.9");
     ws_send(&mut controller, &punch_hole_msg("111111111", &key));
     let got = device
