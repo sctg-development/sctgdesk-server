@@ -13,11 +13,16 @@ This website use:
             <div class="flex flex-wrap -mx-4">
                 <div class="w-full px-4">
                     <div class="max-w-full overflow-x-auto">
+                        <!--
+                          The page must show the Actions column without scrolling. A name or an e-mail address is a
+                          single long word: `wrap-anywhere` lets it break, but only when the room is short, because
+                          `w-px` keeps the guid and the buttons at their smallest width.
+                        -->
                         <table class="w-full table-auto">
                             <thead class="bg-slate-400">
                                 <tr class="text-center bg-primary">
                                     <th
-                                        class="min-w-[110px] border-l border-transparent py-4 px-3 text-lg font-medium text-white lg:py-7 lg:px-4">
+                                        class="w-px min-w-[110px] border-l border-transparent py-4 px-3 text-lg font-medium text-white lg:py-7 lg:px-4">
                                         {{ t('admin.fields.guid') }}
                                     </th>
                                     <th
@@ -29,22 +34,22 @@ This website use:
                                         {{ t('admin.fields.email') }}
                                     </th>
                                     <th
-                                        class="min-w-[110px] py-4 px-3 text-lg font-medium text-white lg:py-7 lg:px-4">
+                                        class="py-4 px-3 text-lg font-medium text-white lg:py-7 lg:px-4">
                                         {{ t('admin.fields.status') }}
                                     </th>
                                     <th
-                                        class="min-w-[110px] py-4 px-3 text-lg font-medium text-white lg:py-7 lg:px-4">
+                                        class="py-4 px-3 text-lg font-medium text-white lg:py-7 lg:px-4">
                                         {{ t('admin.fields.admin') }}
                                     </th>
                                     <th
-                                        class="min-w-[110px] border-r border-transparent py-4 px-3 text-lg font-medium text-white lg:py-7 lg:px-4">
+                                        class="border-r border-transparent py-4 px-3 text-lg font-medium text-white lg:py-7 lg:px-4">
                                         {{ t('admin.fields.group') }}
                                     </th>
                                     <th
-                                        class="min-w-[110px] border-r border-transparent py-4 px-3 text-lg font-medium text-white lg:py-7 lg:px-4">
+                                        class="border-r border-transparent py-4 px-3 text-lg font-medium text-white lg:py-7 lg:px-4">
                                         {{ t('admin.fields.note') }}
                                     </th>
-                                    <th>
+                                    <th class="w-px">
                                         <Menu as="div" class="relative inline-block text-left">
                                             <div>
                                                 <MenuButton
@@ -84,11 +89,11 @@ This website use:
                                         <ClipboardButton :msg="t('admin.users.copied')">{{ user.guid }}</ClipboardButton>
                                     </td>
                                     <td
-                                        class="text-dark border-b border-[#E8E8E8] bg-white dark:border-dark dark:bg-dark-2 dark:text-dark-7 py-5 px-2 text-center text-base font-medium">
+                                        class="text-dark border-b border-[#E8E8E8] bg-white dark:border-dark dark:bg-dark-2 dark:text-dark-7 wrap-anywhere py-5 px-2 text-center text-base font-medium">
                                         {{ user.name }}
                                     </td>
                                     <td
-                                        class="text-dark border-b border-[#E8E8E8] bg-[#F3F6FF] dark:bg-dark-3 dark:border-dark dark:text-dark-7 py-5 px-2 text-center text-base font-medium">
+                                        class="text-dark border-b border-[#E8E8E8] bg-[#F3F6FF] dark:bg-dark-3 dark:border-dark dark:text-dark-7 wrap-anywhere py-5 px-2 text-center text-base font-medium">
                                         {{ user.email }}
                                     </td>
                                     <td
@@ -100,26 +105,27 @@ This website use:
                                         {{ user.is_admin ? t('common.yes') : t('common.no') }}
                                     </td>
                                     <td data-testid="user-group"
-                                        class="text-dark border-b border-[#E8E8E8] bg-white dark:bg-dark-3 dark:border-dark dark:text-dark-7 py-5 px-2 text-center text-base font-medium">
+                                        class="text-dark border-b border-[#E8E8E8] bg-white dark:bg-dark-3 dark:border-dark dark:text-dark-7 wrap-anywhere py-5 px-2 text-center text-base font-medium">
                                         {{ user.group_name }}
                                     </td>
                                     <td
-                                        class="text-dark border-b border-[#E8E8E8] bg-[#F3F6FF] dark:bg-dark-3 dark:border-dark dark:text-dark-7 py-5 px-2 text-center text-base font-medium">
+                                        class="text-dark border-b border-[#E8E8E8] bg-[#F3F6FF] dark:bg-dark-3 dark:border-dark dark:text-dark-7 wrap-anywhere py-5 px-2 text-center text-base font-medium">
                                         {{ user.note }}
                                     </td>
                                     <td
                                         class="text-dark border-b border-r border-[#E8E8E8] bg-white dark:border-dark dark:bg-dark-2 dark:text-dark-7 py-5 px-2 text-center text-base font-medium">
+                                        <!-- the theme has no `primary` colour: on hover the white text needs a real one behind it -->
                                         <a v-if="userStore.user.admin" @click="toggle_edit_user(user.name, user.guid)"
-                                            class="inline-block px-6 py-2.5 border rounded-md border-primary text-primary hover:bg-primary hover:text-white font-medium m-1">
+                                            class="inline-block px-6 py-2.5 border rounded-md border-primary text-primary hover:bg-slate-400 hover:text-white font-medium m-1">
                                             {{ t('common.edit') }}
                                         </a>
                                         <a v-if="userStore.user.admin"
                                             @click="toggle_user(user.name, user.guid, user.status == 1 ? false : true)"
-                                            class="inline-block px-6 py-2.5 border rounded-md border-primary text-primary hover:bg-primary hover:text-white font-medium m-1">
+                                            class="inline-block px-6 py-2.5 border rounded-md border-primary text-primary hover:bg-slate-400 hover:text-white font-medium m-1">
                                             {{ user.status == 1 ? t('admin.users.deactivate') : t('admin.users.activate') }}
                                         </a>
                                         <a v-if="userStore.user.admin" @click="delete_user(user.guid)"
-                                            class="inline-block px-6 py-2.5 border rounded-md border-primary text-primary hover:bg-primary hover:text-white font-medium m-1">{{ t('common.delete') }}</a>
+                                            class="inline-block px-6 py-2.5 border rounded-md border-primary text-primary hover:bg-slate-400 hover:text-white font-medium m-1">{{ t('common.delete') }}</a>
                                     </td>
                                 </tr>
                             </tbody>
@@ -146,6 +152,8 @@ import EditUser from '@/components/EditUser.vue';
 import { getUsers } from '@/utilities/api';
 import ClipboardButton from './ClipboardButton.vue';
 const userStore = useUserStore();
+// the `msg` of the API when it keeps the last active administrator (user_change_error in crates/api-server)
+const LAST_ADMIN = 'error: The last active administrator must be kept';
 const users = ref([]);
 const bModalAddUser = ref(false);
 const bModalEditUser = ref(false);
@@ -213,7 +221,7 @@ function toggle_user(username: string, uuid: string, activate: boolean): void {
             refresh_users();
         }
         else {
-            alert(t(activate ? 'admin.users.activateFailed' : 'admin.users.deactivateFailed', { name: username }));
+            alert(response.data.msg == LAST_ADMIN ? t('admin.users.lastAdmin') : t(activate ? 'admin.users.activateFailed' : 'admin.users.deactivateFailed', { name: username }));
         }
     });
 }
@@ -245,7 +253,7 @@ function delete_user(uuid: string): void {
                 refresh_users();
             }
             else {
-                alert(t('admin.users.deleteFailed'));
+                alert(t(response.data.msg == LAST_ADMIN ? 'admin.users.lastAdmin' : 'admin.users.deleteFailed'));
             }
         });
     }

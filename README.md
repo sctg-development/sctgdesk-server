@@ -235,7 +235,9 @@ file.
 | ALWAYS_USE_RELAY | hbbs | if set to **"Y"** disallows direct peer connection |
 | DB_URL | hbbs | path of the SQLite database (default `./db_v2.sqlite3`) |
 | LOGGED_IN_ONLY | hbbs | if set to **"Y"** only logged-in users can control a peer (same as `--logged-in-only`) |
+| ONLINE_LOGGED_IN_ONLY | hbbs | if set to **"Y"** only the addresses of logged-in users are told which devices are online (same as `--online-logged-in-only`); off by default, see [the deployment guide](docs/deployment.md#only-logged-in-users-see-who-is-online) |
 | ALLOW_REMOTE_BACKUP | hbbs | if set to **"Y"**, an administrator can download a backup (database, key pair, configuration) with `GET /api/backup` or from the console (same as `--allow-remote-backup`); off by default, see [the deployment guide](docs/deployment.md#download-a-backup) |
+| RELAY_APPROVAL | hbbs, hbbr | if set to **"Y"** on both, `hbbr` only relays the sessions that `hbbs` forwarded (same as `--relay-approval`); off by default, see [the deployment guide](docs/deployment.md#relay-only-the-sessions-of-hbbs) |
 | REQUIRE_KX_V1 | hbbs | if set to **"Y"** refuses clients that use the legacy (version 0) TCP key exchange (same as `--require-kx-v1`) |
 | DOWNGRADE_START_CHECK | hbbr | delay (in seconds) before downgrade check |
 | DOWNGRADE_THRESHOLD | hbbr | threshold of downgrade check (bit/ms) |
@@ -249,6 +251,7 @@ file.
 | LOG_FORMAT | hbbs, hbbr | **"json"**: one JSON object per log line (`time`, `level`, `target`, `file`, `line`, `msg`); default: text |
 | RUST_LOG | all | set debug level (error\|warn\|info\|debug\|trace) |
 | ROCKET_SECRET_KEY | hbbs | key that signs the cookies of the API server (base64, 64 bytes). Default: generated at the first start in `secret_key.txt` next to the database |
+| TRUSTED_PROXIES | hbbs, hbbr | addresses or networks (separated by comma) of the reverse proxies whose `X-Real-IP` and `X-Forwarded-For` are believed on the WebSocket ports; default: none, see [the deployment guide](docs/deployment.md#the-address-of-the-clients-behind-a-proxy) |
 | S3CONFIG_FILE | hbbs | path of the software-update file (`s3config.toml`) |
 | SINGLE_BANDWIDTH | hbbr | max bandwidth for a single connection (in Mb/s) |
 | TOTAL_BANDWIDTH | hbbr | max total bandwidth (in Mb/s) |

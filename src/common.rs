@@ -97,8 +97,14 @@ pub fn init_args(args: &str, name: &str, about: &str) {
     if matches.is_present("logged-in-only") {
         std::env::set_var("LOGGED_IN_ONLY", "Y");
     }
+    if matches.is_present("online-logged-in-only") {
+        std::env::set_var("ONLINE_LOGGED_IN_ONLY", "Y");
+    }
     if matches.is_present("allow-remote-backup") {
         std::env::set_var("ALLOW_REMOTE_BACKUP", "Y");
+    }
+    if matches.is_present("relay-approval") {
+        std::env::set_var("RELAY_APPROVAL", "Y");
     }
     if matches.is_present("require-kx-v1") {
         std::env::set_var("REQUIRE_KX_V1", "Y");

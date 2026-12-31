@@ -36,6 +36,7 @@ export default {
       "mismatch": "密码与确认密码不一致",
       "addFailed": "添加用户失败",
       "updateFailed": "更新用户失败",
+      "lastAdmin": "不能删除、停用或降级最后一个启用的管理员。请先将其他用户设为管理员。",
       "activateFailed": "启用用户 {name} 失败",
       "deactivateFailed": "停用用户 {name} 失败",
       "confirmDelete": "确定要删除此用户吗？",

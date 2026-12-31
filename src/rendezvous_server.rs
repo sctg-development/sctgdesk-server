@@ -1,5 +1,6 @@
 use crate::common::*;
 use crate::peer::*;
+use crate::relay_approval::{self, Approver};
 use crate::webrtc_signal::{offer_session_key, Session};
 use hbb_common::{
     allow_err, bail,
@@ -14,7 +15,9 @@ use hbb_common::{
     log,
     protobuf::{Message as _, MessageField},
     rendezvous_proto::{
-        register_pk_response::Result::{INVALID_ID_FORMAT, TOO_FREQUENT, UUID_MISMATCH},
+        register_pk_response::Result::{
+            ID_EXISTS, INVALID_ID_FORMAT, TOO_FREQUENT, UUID_MISMATCH,
+        },
         *,
     },
     sodiumoxide::crypto::{
@@ -28,7 +31,7 @@ use hbb_common::{
         io::{AsyncReadExt, AsyncWriteExt},
         net::{TcpListener, TcpStream},
         sync::{mpsc, Mutex},
-        time::{interval, Duration},
+        time::{interval, interval_at, timeout_at, Duration, Interval},
     },
     tokio_util::codec::Framed,
     try_into_v4,
@@ -40,12 +43,13 @@ use ipnetwork::Ipv4Network;
 use std::{
     collections::HashMap,
     net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr},
-    sync::atomic::{AtomicBool, AtomicUsize, Ordering},
+    sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
     sync::Arc,
     time::Instant,
 };
 
 use reqwest::Client;
+use sctgdesk_api_server::signed_in;
 use serde_json::json;
 
 #[derive(Clone, Debug)]
@@ -72,6 +76,63 @@ struct WebRtcRoute {
     sink: Arc<Mutex<Option<Sink>>>,
     answered: bool,
 }
+/// A connection that says nothing for this long is closed.
+const STREAM_READ_TIMEOUT: Duration = Duration::from_secs(30);
+/// The client only answers heartbeats (`start_tcp`), and gives up after 90 s without any. Its answers keep the peer
+/// online, so they have to come more often than `REG_TIMEOUT`.
+const STREAM_HEARTBEAT: Duration = Duration::from_secs(15);
+const STREAM_WRITE_TIMEOUT: Duration = Duration::from_secs(10);
+/// Messages waiting for one peer. More are dropped, as UDP would.
+const STREAM_QUEUE: usize = 32;
+/// What a UDP datagram can carry: a controller must not fill the queue of a peer with more than that.
+const STREAM_MAX_MSG: u64 = 65_507;
+static NEXT_STREAM_ID: AtomicU64 = AtomicU64::new(0);
+
+/// The peer that registered on a WebSocket or TCP connection, held by the task of that connection.
+struct StreamRegistration {
+    peer: LockPeer,
+    id: u64,
+    rx: mpsc::Receiver<RendezvousMessage>,
+    heartbeat: Interval,
+}
+
+enum Push {
+    Msg(RendezvousMessage),
+    Heartbeat,
+}
+
+impl StreamRegistration {
+    /// What to write next. None when the peer registered elsewhere since: this connection is no longer needed.
+    async fn next_push(registration: &mut Option<Self>) -> Option<Push> {
+        match registration {
+            Some(r) => tokio::select! {
+                msg = r.rx.recv() => msg.map(Push::Msg),
+                _ = r.heartbeat.tick() => Some(Push::Heartbeat),
+            },
+            None => std::future::pending().await,
+        }
+    }
+
+    /// The client answered a heartbeat: the peer is online.
+    async fn touch(&self) {
+        let mut peer = self.peer.write().await;
+        if peer.stream.as_ref().map(|s| s.id) == Some(self.id) {
+            peer.last_reg_time = Instant::now();
+        }
+    }
+
+    /// The connection is closed: the peer is offline, unless it registered elsewhere since.
+    async fn end(self) {
+        let mut peer = self.peer.write().await;
+        if peer.stream.as_ref().map(|s| s.id) == Some(self.id) {
+            let offline = Peer::default();
+            peer.stream = None;
+            peer.socket_addr = offline.socket_addr;
+            peer.last_reg_time = offline.last_reg_time;
+        }
+    }
+}
+
 type Sender = mpsc::UnboundedSender<Data>;
 type Receiver = mpsc::UnboundedReceiver<Data>;
 static ROTATION_RELAY_SERVER: AtomicUsize = AtomicUsize::new(0);
@@ -114,6 +175,15 @@ pub struct RendezvousServer {
     relay_servers0: Arc<RelayServers>,
     rendezvous_servers: Arc<Vec<String>>,
     inner: Arc<Inner>,
+    /// Set when hbbr only accepts the sessions approved here (RELAY_APPROVAL=Y)
+    approver: Option<Arc<Approver>>,
+    /// The relay of the clients when none is configured: they take the port after the one of hbbs
+    default_relay: String,
+}
+
+/// --online-logged-in-only, or ONLINE_LOGGED_IN_ONLY=Y in the environment.
+fn online_logged_in_only() -> bool {
+    std::env::var("ONLINE_LOGGED_IN_ONLY").is_ok_and(|v| v.eq_ignore_ascii_case("Y"))
 }
 
 enum LoopFailure {
@@ -127,6 +197,18 @@ impl RendezvousServer {
     #[tokio::main(flavor = "multi_thread")]
     pub async fn start(port: i32, serial: i32, key: &str, rmem: usize) -> ResultType<()> {
         let (key, sk) = Self::get_server_sk(key);
+        let approver = if relay_approval::enabled() {
+            let Some(sk) = sk.clone().or_else(|| Self::sk_of(&key)) else {
+                bail!("RELAY_APPROVAL needs the private key: no id_ed25519 in the data directory matches the key of -k");
+            };
+            Some(Arc::new(Approver::new(sk)))
+        } else {
+            None
+        };
+        log::info!(
+            "RELAY_APPROVAL={}",
+            if approver.is_some() { "Y" } else { "N" }
+        );
         let nat_port = port - 1;
         let ws_port = port + 2;
         let pm = PeerMap::new().await?;
@@ -173,6 +255,8 @@ impl RendezvousServer {
                 secure_tcp_pk_b,
                 secure_tcp_sk_b,
             }),
+            approver,
+            default_relay: format!("127.0.0.1:{}", port + 1),
         };
         log::info!("mask: {:?}", rs.inner.mask);
         log::info!("local-ip: {:?}", rs.inner.local_ip);
@@ -197,6 +281,11 @@ impl RendezvousServer {
                 "N"
             }
         );
+        if online_logged_in_only()
+            && !std::env::var("LOGGED_IN_ONLY").is_ok_and(|v| v.eq_ignore_ascii_case("Y"))
+        {
+            log::warn!("ONLINE_LOGGED_IN_ONLY without LOGGED_IN_ONLY: the answer to a connection request still tells whether a device is online");
+        }
         if test_addr.to_lowercase() != "no" {
             let test_addr = if test_addr.is_empty() {
                 listener.local_addr()?
@@ -371,7 +460,10 @@ impl RendezvousServer {
                     }
                 }
                 Some(rendezvous_message::Union::RegisterPk(rk)) => {
-                    let response = self.handle_register_pk(rk, addr).await;
+                    let response = self.handle_register_pk(rk.clone(), addr).await;
+                    if response.is_ok() {
+                        self.leave_stream(&rk, addr).await;
+                    }
                     match response {
                         Err(err) => {
                             let mut msg_out = RendezvousMessage::new();
@@ -446,7 +538,14 @@ impl RendezvousServer {
         addr: SocketAddr,
         key: &str,
         ws: bool,
+        registration: &mut Option<StreamRegistration>,
     ) -> bool {
+        if bytes.is_empty() {
+            if let Some(registration) = registration {
+                registration.touch().await;
+            }
+            return registration.is_some();
+        }
         if let Ok(msg_in) = RendezvousMessage::parse_from_bytes(bytes) {
             match msg_in.union {
                 Some(rendezvous_message::Union::PunchHoleRequest(ph)) => {
@@ -457,24 +556,23 @@ impl RendezvousServer {
                     allow_err!(self.handle_tcp_punch_hole_request(addr, ph, key, ws).await);
                     return true;
                 }
-                Some(rendezvous_message::Union::RequestRelay(mut rf)) => {
+                Some(rendezvous_message::Union::RequestRelay(rf)) => {
                     // there maybe several attempt, so sink can be none
                     if let Some(sink) = sink.take() {
                         self.keep_controller(addr, sink).await;
                     }
-                    if let Some(peer) = self.pm.get_in_memory(&rf.id).await {
-                        let mut msg_out = RendezvousMessage::new();
-                        rf.socket_addr = AddrMangle::encode(addr).into();
-                        msg_out.set_request_relay(rf);
-                        let peer_addr = peer.read().await.socket_addr;
-                        self.tx.send(Data::Msg(msg_out.into(), peer_addr)).ok();
-                    }
+                    allow_err!(self.handle_relay_request(addr, rf).await);
                     return true;
                 }
                 Some(rendezvous_message::Union::RelayResponse(mut rr)) => {
                     let addr_b = AddrMangle::decode(&rr.socket_addr);
                     rr.socket_addr = Default::default();
                     let id = rr.id();
+                    if let Some(approver) = &self.approver {
+                        if !rr.uuid.is_empty() && approver.answers_request(addr_b, id) {
+                            self.approve_relay(&rr.uuid);
+                        }
+                    }
                     if !id.is_empty() {
                         let pk = self.get_pk(&rr.version, id.to_owned()).await;
                         rr.set_pk(pk);
@@ -512,8 +610,22 @@ impl RendezvousServer {
                     msg_out.set_test_nat_response(res);
                     Self::send_to_sink(sink, msg_out).await;
                 }
+                Some(rendezvous_message::Union::OnlineRequest(or)) if ws => {
+                    // a WebSocket client has no other port to ask on
+                    let msg_out = self.get_online_response(or.peers, addr).await;
+                    Self::send_to_sink(sink, msg_out).await;
+                }
                 Some(rendezvous_message::Union::RegisterPk(rk)) => {
-                    let response = self.handle_register_pk(rk, addr).await;
+                    let response = if rk.old_id.is_empty() {
+                        let response = self.handle_register_pk(rk.clone(), addr).await;
+                        if response.is_ok() && sink.is_some() {
+                            self.register_stream(&rk, addr, registration).await;
+                        }
+                        response
+                    } else {
+                        // a connection of its own: the device stays reachable where it registered
+                        self.handle_change_id(rk, addr).await
+                    };
                     match response {
                         Err(err) => {
                             let mut msg_out = RendezvousMessage::new();
@@ -654,10 +766,10 @@ impl RendezvousServer {
                     }
                 } else {
                     log::warn!(
-                        "Peer {} uuid mismatch: {:?} vs {:?}",
+                        // the uuids are left out: the server accepts them as proof of being the device
+                        "Peer {} uuid mismatch, asked by {}",
                         id,
-                        rk.uuid,
-                        peer.uuid
+                        addr
                     );
                     drop(peer);
                     return Err(UUID_MISMATCH);
@@ -711,6 +823,122 @@ impl RendezvousServer {
         // Ok(msg_out)
     }
 
+    /// "Change ID" of the client (`check_id`): a `RegisterPk` over TCP with `old_id` and without `pk`.
+    /// There is no pk to compare, so the caller must have the uuid and the last registered IP of `old_id`.
+    async fn handle_change_id(
+        &mut self,
+        rk: RegisterPk,
+        addr: SocketAddr,
+    ) -> Result<register_pk_response::Result, register_pk_response::Result> {
+        if rk.uuid.is_empty() || !hbb_common::is_valid_custom_id(&rk.id) {
+            return Err(INVALID_ID_FORMAT);
+        }
+        let ip = addr.ip().to_string();
+        if !self.check_ip_blocker(&ip, &rk.old_id).await {
+            return Err(TOO_FREQUENT);
+        }
+        let Some(peer) = self.pm.get(&rk.old_id).await else {
+            log::warn!("Change id: {} from {} is unknown", rk.old_id, ip);
+            return Err(UUID_MISMATCH);
+        };
+        {
+            let mut peer = peer.write().await;
+            if peer.uuid != rk.uuid {
+                log::warn!("Change id: uuid mismatch for {} from {}", rk.old_id, ip);
+                return Err(UUID_MISMATCH);
+            }
+            // The same IPv4 address is stored as a.b.c.d or ::ffff:a.b.c.d, depending on the listener.
+            // No stored IP is a mismatch: the client registers again and sets it.
+            let last_ip = peer.info.ip.parse::<IpAddr>().map(|ip| ip.to_canonical());
+            if last_ip != Ok(addr.ip().to_canonical()) {
+                log::warn!(
+                    "Change id: ip mismatch for {}: {} vs {:?}",
+                    rk.old_id,
+                    ip,
+                    peer.info.ip
+                );
+                return Err(UUID_MISMATCH);
+            }
+            // same limit as handle_register_pk
+            if peer.reg_pk.1.elapsed().as_secs() > 6 {
+                peer.reg_pk.0 = 0;
+            } else if peer.reg_pk.0 > 2 {
+                return Err(TOO_FREQUENT);
+            }
+            peer.reg_pk.0 += 1;
+            peer.reg_pk.1 = Instant::now();
+        }
+        if self.pm.get(&rk.id).await.is_some() {
+            return Err(ID_EXISTS);
+        }
+        match self.pm.change_id(&rk.old_id, &rk.id, peer).await {
+            register_pk_response::Result::OK => Ok(register_pk_response::Result::OK),
+            err => Err(err),
+        }
+    }
+
+    /// `rk` was accepted on a WebSocket or TCP connection, which becomes the way to reach the peer.
+    async fn register_stream(
+        &self,
+        rk: &RegisterPk,
+        addr: SocketAddr,
+        registration: &mut Option<StreamRegistration>,
+    ) {
+        if let Some(old) = registration.take() {
+            old.end().await;
+        }
+        let Some(peer) = self.pm.get_in_memory(&rk.id).await else {
+            return;
+        };
+        let (tx, rx) = mpsc::channel(STREAM_QUEUE);
+        let id = NEXT_STREAM_ID.fetch_add(1, Ordering::Relaxed);
+        {
+            let mut peer = peer.write().await;
+            if peer.uuid != rk.uuid || peer.pk != rk.pk {
+                return;
+            }
+            peer.socket_addr = addr;
+            peer.last_reg_time = Instant::now();
+            // drops the sender of an older connection, whose task then ends
+            peer.stream = Some(PeerStream { id, tx });
+        }
+        log::info!("{} registered on the connection from {}", rk.id, addr);
+        *registration = Some(StreamRegistration {
+            peer,
+            id,
+            rx,
+            heartbeat: interval_at(
+                tokio::time::Instant::now() + STREAM_HEARTBEAT,
+                STREAM_HEARTBEAT,
+            ),
+        });
+    }
+
+    /// `rk` was accepted over UDP: a peer that was registered on a connection is reached over UDP from now on.
+    async fn leave_stream(&self, rk: &RegisterPk, addr: SocketAddr) {
+        if let Some(peer) = self.pm.get_in_memory(&rk.id).await {
+            let mut peer = peer.write().await;
+            if peer.stream.is_some() && peer.uuid == rk.uuid && peer.pk == rk.pk {
+                peer.stream = None;
+                peer.socket_addr = addr;
+                peer.last_reg_time = Instant::now();
+            }
+        }
+    }
+
+    /// Never waits: a peer that does not read its connection must not hold up the others.
+    fn send_to_peer(&self, msg: RendezvousMessage, addr: SocketAddr, stream: Option<PeerStream>) {
+        let Some(stream) = stream else {
+            self.tx.send(Data::Msg(msg.into(), addr)).ok();
+            return;
+        };
+        if msg.compute_size() > STREAM_MAX_MSG {
+            log::warn!("Message for the peer at {} dropped: too long", addr);
+        } else if let Err(err) = stream.tx.try_send(msg) {
+            log::warn!("Message for the peer at {} dropped: {}", addr, err);
+        }
+    }
+
     #[inline]
     async fn update_addr(
         &mut self,
@@ -726,7 +954,8 @@ impl RendezvousServer {
             } else {
                 ip.to_string() != old.info.ip
             } && !ip.is_loopback();
-            let request_pk = old.pk.is_empty() || ip_change;
+            // a RegisterPeer proves nothing: it does not move a peer away from the connection it registered on
+            let request_pk = old.pk.is_empty() || ip_change || old.stream.is_some();
             if !request_pk {
                 old.socket_addr = socket_addr;
                 old.last_reg_time = Instant::now();
@@ -822,6 +1051,103 @@ impl RendezvousServer {
         Ok(())
     }
 
+    /// For limiting abuse, only allow logged in users to control a peer
+    /// if LOGGED_IN_ONLY=Y is set in env or --logged-in-only is passed.
+    /// Every request that `hbbs` passes on to a peer has to go through here.
+    ///
+    /// `addr` is where the request comes from: a valid token makes it the address of a logged in user.
+    /// Returns why the request is refused, None if it is allowed.
+    async fn check_logged_in(
+        token: &str,
+        id: &str,
+        addr: SocketAddr,
+    ) -> ResultType<Option<&'static str>> {
+        if std::env::var("LOGGED_IN_ONLY")
+            .unwrap_or_default()
+            .to_uppercase()
+            != "Y"
+        {
+            return Ok(None);
+        }
+        if token.is_empty() {
+            return Ok(Some(
+                "The connection is not allowed. You have not logged in.",
+            ));
+        }
+        let api_server =
+            std::env::var("API_SERVER").unwrap_or_else(|_| "http://127.0.0.1:21114".to_string());
+        let api_url = api_server + "/api/currentUser";
+        // Without an answer the client would wait forever for a punch hole response.
+        let client = Client::builder().timeout(Duration::from_secs(5)).build()?;
+        let res = match client
+            .post(&api_url)
+            .bearer_auth(token)
+            .json(&json!({ "id": id, "uuid": "uuid" }))
+            .send()
+            .await
+        {
+            Ok(res) => res,
+            Err(err) => {
+                log::error!(
+                    "logged-in-only: cannot reach the API server at {}: {}",
+                    api_url,
+                    err
+                );
+                return Ok(Some(
+                    "The connection is not allowed. The login server is unreachable.",
+                ));
+            }
+        };
+        if !res.status().is_success() {
+            log::debug!("Error: {}", res.status());
+            return Ok(Some("The connection is not allowed. Your session expired."));
+        }
+        // a client that never registers proves its address here (see `may_see_online`)
+        signed_in::record(addr.ip());
+        match res.json::<serde_json::Value>().await {
+            Ok(response_body) => log::debug!("Username: {}", response_body["name"]),
+            Err(err) => log::debug!(
+                "logged-in-only: unreadable answer of the API server: {}",
+                err
+            ),
+        }
+        Ok(None)
+    }
+
+    /// A controller asks a peer to meet it on the relay.
+    async fn handle_relay_request(
+        &mut self,
+        addr: SocketAddr,
+        mut rf: RequestRelay,
+    ) -> ResultType<()> {
+        let mut msg_out = RendezvousMessage::new();
+        if let Some(refusal) = Self::check_logged_in(&rf.token, &rf.id, addr).await? {
+            log::warn!(
+                "Relay request from {} for peer {} refused: {}",
+                addr,
+                rf.id,
+                refusal
+            );
+            msg_out.set_relay_response(RelayResponse {
+                refuse_reason: refusal.to_owned(),
+                ..Default::default()
+            });
+            return self.send_to_tcp_sync(msg_out, addr).await;
+        }
+        if let Some(peer) = self.pm.get_in_memory(&rf.id).await {
+            // after the login check above: the relay trusts whatever is approved here
+            self.approve_relay(&rf.uuid);
+            rf.socket_addr = AddrMangle::encode(addr).into();
+            msg_out.set_request_relay(rf);
+            let (peer_addr, stream) = {
+                let r = peer.read().await;
+                (r.socket_addr, r.stream.clone())
+            };
+            self.send_to_peer(msg_out, peer_addr, stream);
+        }
+        Ok(())
+    }
+
     #[inline]
     async fn handle_punch_hole_request(
         &mut self,
@@ -829,7 +1155,7 @@ impl RendezvousServer {
         ph: PunchHoleRequest,
         key: &str,
         ws: bool,
-    ) -> ResultType<(RendezvousMessage, Option<SocketAddr>)> {
+    ) -> ResultType<(RendezvousMessage, Option<(SocketAddr, Option<PeerStream>)>)> {
         let mut ph = ph;
         if !key.is_empty() && ph.licence_key != key {
             log::warn!(
@@ -844,70 +1170,13 @@ impl RendezvousServer {
             });
             return Ok((msg_out, None));
         }
-        // For limiting abuse, only allow logged in users to punch hole
-        // if LOGGED_IN_ONLY=Y is set in env or --logged-in-only is passed
-        if std::env::var("LOGGED_IN_ONLY")
-            .unwrap_or_default()
-            .to_uppercase()
-            == "Y"
-        {
+        if let Some(refusal) = Self::check_logged_in(&ph.token, &ph.id, addr).await? {
             let mut msg_out = RendezvousMessage::new();
-            if !ph.token.is_empty() {
-                let api_server = std::env::var("API_SERVER")
-                    .unwrap_or_else(|_| "http://127.0.0.1:21114".to_string());
-                let api_url = api_server + "/api/currentUser";
-                // Without an answer the client would wait forever for a punch hole response.
-                let client = Client::builder().timeout(Duration::from_secs(5)).build()?;
-                let res = match client
-                    .post(&api_url)
-                    .bearer_auth(ph.token)
-                    .json(&json!({ "id": ph.id, "uuid": "uuid" }))
-                    .send()
-                    .await
-                {
-                    Ok(res) => res,
-                    Err(err) => {
-                        log::error!(
-                            "logged-in-only: cannot reach the API server at {}: {}",
-                            api_url,
-                            err
-                        );
-                        msg_out.set_punch_hole_response(PunchHoleResponse {
-                            other_failure: String::from(
-                                "The connection is not allowed. The login server is unreachable.",
-                            ),
-                            ..Default::default()
-                        });
-                        return Ok((msg_out, None));
-                    }
-                };
-                if res.status().is_success() {
-                    match res.json::<serde_json::Value>().await {
-                        Ok(response_body) => log::debug!("Username: {}", response_body["name"]),
-                        Err(err) => log::debug!(
-                            "logged-in-only: unreadable answer of the API server: {}",
-                            err
-                        ),
-                    }
-                } else {
-                    log::debug!("Error: {}", res.status());
-                    msg_out.set_punch_hole_response(PunchHoleResponse {
-                        other_failure: String::from(
-                            "The connection is not allowed. Your session expired.",
-                        ),
-                        ..Default::default()
-                    });
-                    return Ok((msg_out, None));
-                }
-            } else {
-                msg_out.set_punch_hole_response(PunchHoleResponse {
-                    other_failure: String::from(
-                        "The connection is not allowed. You have not logged in.",
-                    ),
-                    ..Default::default()
-                });
-                return Ok((msg_out, None));
-            }
+            msg_out.set_punch_hole_response(PunchHoleResponse {
+                other_failure: refusal.to_owned(),
+                ..Default::default()
+            });
+            return Ok((msg_out, None));
         }
         let id = ph.id;
         // punch hole request from A, relay to B,
@@ -916,9 +1185,13 @@ impl RendezvousServer {
         // because punch hole won't work if in the same intranet,
         // all routers will drop such self-connections.
         if let Some(peer) = self.pm.get(&id).await {
-            let (elapsed, peer_addr) = {
+            let (elapsed, peer_addr, stream) = {
                 let r = peer.read().await;
-                (r.last_reg_time.elapsed().as_millis() as i64, r.socket_addr)
+                (
+                    r.last_reg_time.elapsed().as_millis() as i64,
+                    r.socket_addr,
+                    r.stream.clone(),
+                )
             };
             if elapsed >= REG_TIMEOUT {
                 let mut msg_out = RendezvousMessage::new();
@@ -1010,7 +1283,7 @@ impl RendezvousServer {
                     ..Default::default()
                 });
             }
-            Ok((msg_out, Some(peer_addr)))
+            Ok((msg_out, Some((peer_addr, stream))))
         } else {
             let mut msg_out = RendezvousMessage::new();
             msg_out.set_punch_hole_response(PunchHoleResponse {
@@ -1021,14 +1294,61 @@ impl RendezvousServer {
         }
     }
 
+    /// Whether `addr` may know which devices are online. An `OnlineRequest` has no token, and anybody can write any id
+    /// in it: with ONLINE_LOGGED_IN_ONLY=Y or --online-logged-in-only the address has to be one where a user is
+    /// logged in. That is where an authenticated request came from lately, or where a device that belongs to a user is
+    /// registered now. A device without an owner proves nothing, since anybody can register one.
+    async fn may_see_online(&self, addr: SocketAddr) -> bool {
+        if !online_logged_in_only() || signed_in::contains(addr.ip()) {
+            return true;
+        }
+        let Some(network) = signed_in::network_of(addr.ip()) else {
+            return false;
+        };
+        let ids = self
+            .pm
+            .ids_where(|peer| {
+                (peer.last_reg_time.elapsed().as_millis() as i64) < REG_TIMEOUT
+                    && signed_in::network_of(peer.socket_addr.ip()) == Some(network)
+            })
+            .await;
+        if ids.is_empty() {
+            return false;
+        }
+        match self.pm.db.any_has_owner(&ids).await {
+            Ok(has_owner) => has_owner,
+            Err(err) => {
+                log::error!("online-logged-in-only: cannot read the owners: {}", err);
+                false
+            }
+        }
+    }
+
     #[inline]
     async fn handle_online_request(
         &mut self,
         stream: &mut FramedStream,
         peers: Vec<String>,
+        addr: SocketAddr,
     ) -> ResultType<()> {
+        let msg_out = self.get_online_response(peers, addr).await;
+        stream.send(&msg_out).await?;
+
+        Ok(())
+    }
+
+    /// The answer to an `OnlineRequest` from `addr`: one bit per device of `peers`, in the same order, set if it is
+    /// online. Port 21115 and the WebSocket port both answer through here, so that both apply `may_see_online`.
+    async fn get_online_response(&self, peers: Vec<String>, addr: SocketAddr) -> RendezvousMessage {
         let mut states = BytesMut::zeroed((peers.len() + 7) / 8);
-        for (i, peer_id) in peers.iter().enumerate() {
+        // the others get the usual answer, with every device offline
+        let known = if self.may_see_online(addr).await {
+            &peers[..]
+        } else {
+            log::debug!("Online request from {}: no logged in user there", addr);
+            &[]
+        };
+        for (i, peer_id) in known.iter().enumerate() {
             if let Some(peer) = self.pm.get_in_memory(peer_id).await {
                 let elapsed = peer.read().await.last_reg_time.elapsed().as_millis() as i64;
                 // bytes index from left to right
@@ -1045,9 +1365,7 @@ impl RendezvousServer {
             states: states.into(),
             ..Default::default()
         });
-        stream.send(&msg_out).await?;
-
-        Ok(())
+        msg_out
     }
 
     #[inline]
@@ -1061,8 +1379,8 @@ impl RendezvousServer {
         });
     }
 
-    /// Keeps the connection of a controller for the answer. Behind a proxy an older connection may have the same
-    /// address: its WebRTC session ends here, or it would take the answers of this one.
+    /// Keeps the connection of a controller for the answer. Two proxies may use the same port for one client: the WebRTC
+    /// session of an older connection with this address ends here, or it would take the answers of this one.
     async fn keep_controller(&self, addr: SocketAddr, sink: Sink) {
         let addr = try_into_v4(addr);
         self.webrtc.lock().await.remove(&addr);
@@ -1148,8 +1466,11 @@ impl RendezvousServer {
         if !from_controller {
             Self::send_to_sink(&mut *sink.lock().await, msg_out).await;
         } else if let Some(peer) = self.pm.get_in_memory(&peer_id).await {
-            let peer_addr = peer.read().await.socket_addr;
-            self.tx.send(Data::Msg(msg_out.into(), peer_addr)).ok();
+            let (peer_addr, stream) = {
+                let r = peer.read().await;
+                (r.socket_addr, r.stream.clone())
+            };
+            self.send_to_peer(msg_out, peer_addr, stream);
         }
     }
 
@@ -1194,9 +1515,14 @@ impl RendezvousServer {
         key: &str,
         ws: bool,
     ) -> ResultType<()> {
+        let id = ph.id.clone();
         let (msg, to_addr) = self.handle_punch_hole_request(addr, ph, key, ws).await?;
-        if let Some(addr) = to_addr {
-            self.tx.send(Data::Msg(msg.into(), addr))?;
+        if let Some((peer_addr, stream)) = to_addr {
+            // before the device can answer with a session of its own
+            if let Some(approver) = &self.approver {
+                approver.request_forwarded(addr, id);
+            }
+            self.send_to_peer(msg, peer_addr, stream);
         } else {
             self.send_to_tcp_sync(msg, addr).await?;
         }
@@ -1211,13 +1537,8 @@ impl RendezvousServer {
         key: &str,
     ) -> ResultType<()> {
         let (msg, to_addr) = self.handle_punch_hole_request(addr, ph, key, false).await?;
-        self.tx.send(Data::Msg(
-            msg.into(),
-            match to_addr {
-                Some(addr) => addr,
-                None => addr,
-            },
-        ))?;
+        let (addr, stream) = to_addr.unwrap_or((addr, None));
+        self.send_to_peer(msg, addr, stream);
         Ok(())
     }
 
@@ -1265,6 +1586,33 @@ impl RendezvousServer {
         }
         let i = ROTATION_RELAY_SERVER.fetch_add(1, Ordering::SeqCst) % self.relay_servers.len();
         self.relay_servers[i].clone()
+    }
+
+    /// Tells the relays to accept the session `uuid`, which is about to be passed on to a client. They come from the
+    /// configuration only, never from a message.
+    fn approve_relay(&self, uuid: &str) {
+        let Some(approver) = &self.approver else {
+            return;
+        };
+        let mut relays: Vec<String> = self
+            .relay_servers0
+            .iter()
+            // given to the clients in place of the relay when the device is in the LAN of --mask
+            .chain(Some(&self.inner.local_ip).filter(|ip| !ip.is_empty()))
+            .map(|x| {
+                if x.contains(':') {
+                    x.clone()
+                } else {
+                    format!("{}:{}", x, config::RELAY_PORT)
+                }
+            })
+            .collect();
+        if self.relay_servers0.is_empty() {
+            relays.push(self.default_relay.clone());
+        }
+        relays.sort();
+        relays.dedup();
+        approver.approve(uuid, relays);
     }
 
     async fn check_cmd(&self, cmd: &str) -> String {
@@ -1473,7 +1821,7 @@ impl RendezvousServer {
                             stream.send(&msg_out).await.ok();
                         }
                         Some(rendezvous_message::Union::OnlineRequest(or)) => {
-                            allow_err!(rs.handle_online_request(&mut stream, or.peers).await);
+                            allow_err!(rs.handle_online_request(&mut stream, or.peers, addr).await);
                         }
                         _ => {}
                     }
@@ -1491,6 +1839,39 @@ impl RendezvousServer {
         });
     }
 
+    /// The next message of a connection, None to close it. Writes what is due to the peer registered on it meanwhile.
+    async fn next_message<T>(
+        next: impl std::future::Future<Output = Option<T>>,
+        registration: &mut Option<StreamRegistration>,
+        sink: &mut Option<Sink>,
+    ) -> Option<T> {
+        let deadline = tokio::time::Instant::now() + STREAM_READ_TIMEOUT;
+        tokio::pin!(next);
+        loop {
+            let push = tokio::select! {
+                res = timeout_at(deadline, &mut next) => return res.ok().flatten(),
+                push = StreamRegistration::next_push(registration) => push?,
+            };
+            tokio::time::timeout(STREAM_WRITE_TIMEOUT, Self::push_to_sink(sink, push))
+                .await
+                .ok()?;
+        }
+    }
+
+    async fn push_to_sink(sink: &mut Option<Sink>, push: Push) {
+        match (push, sink.as_mut().map(|sink| &mut sink.tx)) {
+            (Push::Msg(msg), _) => Self::send_to_sink(sink, msg).await,
+            // never encrypted: the client looks for a frame without content
+            (Push::Heartbeat, Some(SinkType::TcpStream(s))) => {
+                allow_err!(s.send(Bytes::new()).await)
+            }
+            (Push::Heartbeat, Some(SinkType::Ws(ws))) => {
+                allow_err!(ws.send(tungstenite::Message::Binary(Vec::new())).await)
+            }
+            (Push::Heartbeat, None) => {}
+        }
+    }
+
     #[inline]
     async fn handle_listener_inner(
         &mut self,
@@ -1500,21 +1881,11 @@ impl RendezvousServer {
         ws: bool,
     ) -> ResultType<()> {
         let mut sink;
+        let mut registration = None;
         if ws {
             use tokio_tungstenite::tungstenite::handshake::server::{Request, Response};
             let callback = |req: &Request, response: Response| {
-                let headers = req.headers();
-                let real_ip = headers
-                    .get("X-Real-IP")
-                    .or_else(|| headers.get("X-Forwarded-For"))
-                    .and_then(|header_value| header_value.to_str().ok());
-                if let Some(ip) = real_ip {
-                    if ip.contains('.') {
-                        addr = format!("{ip}:0").parse().unwrap_or(addr);
-                    } else {
-                        addr = format!("[{ip}]:0").parse().unwrap_or(addr);
-                    }
-                }
+                addr = crate::client_addr::client_addr(addr, req.headers());
                 Ok(response)
             };
             let ws_stream = tokio_tungstenite::accept_hdr_async(stream, callback).await?;
@@ -1523,9 +1894,14 @@ impl RendezvousServer {
                 tx: SinkType::Ws(a),
                 key: Arc::new(Mutex::new(None)),
             });
-            while let Ok(Some(Ok(msg))) = timeout(30_000, b.next()).await {
+            while let Some(Ok(msg)) =
+                Self::next_message(b.next(), &mut registration, &mut sink).await
+            {
                 if let tungstenite::Message::Binary(bytes) = msg {
-                    if !self.handle_tcp(&bytes, &mut sink, addr, key, ws).await {
+                    if !self
+                        .handle_tcp(&bytes, &mut sink, addr, key, ws, &mut registration)
+                        .await
+                    {
                         break;
                     }
                 }
@@ -1541,7 +1917,9 @@ impl RendezvousServer {
             if !key.is_empty() {
                 self.key_exchange_phase1(addr, &mut sink).await;
             }
-            while let Ok(Some(Ok(mut bytes))) = timeout(30_000, b.next()).await {
+            while let Some(Ok(mut bytes)) =
+                Self::next_message(b.next(), &mut registration, &mut sink).await
+            {
                 let mut enc_lock = enc.lock().await;
                 if enc_lock.is_some() {
                     if enc_lock.as_mut().unwrap().dec(&mut bytes).is_err() {
@@ -1550,10 +1928,16 @@ impl RendezvousServer {
                     }
                 }
                 drop(enc_lock);
-                if !self.handle_tcp(&bytes, &mut sink, addr, key, ws).await {
+                if !self
+                    .handle_tcp(&bytes, &mut sink, addr, key, ws, &mut registration)
+                    .await
+                {
                     break;
                 }
             }
+        }
+        if let Some(registration) = registration {
+            registration.end().await;
         }
         if sink.is_none() {
             self.tcp_punch.lock().await.remove(&try_into_v4(addr));
@@ -1614,6 +1998,15 @@ impl RendezvousServer {
             log::info!("Key: {}", key);
         }
         (key, out_sk)
+    }
+
+    /// The private key of `-k <public key>`, if the data directory holds it.
+    fn sk_of(key: &str) -> Option<sign::SecretKey> {
+        if !std::path::Path::new("id_ed25519").exists() {
+            return None;
+        }
+        let (pk, sk) = crate::common::gen_sk(0);
+        sk.filter(|_| pk == key)
     }
 
     #[inline]

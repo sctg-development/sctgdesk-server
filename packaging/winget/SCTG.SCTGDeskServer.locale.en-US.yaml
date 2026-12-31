@@ -4,6 +4,7 @@ PackageVersion: <version>
 PackageLocale: en-US
 Publisher: SCTG Development
 PublisherUrl: https://github.com/sctg-development
+PrivacyUrl: https://sctg-development.github.io/sctgdesk-server/privacy.html
 PackageName: SCTGDesk server
 PackageUrl: https://github.com/sctg-development/sctgdesk-server
 License: AGPL-3.0-only

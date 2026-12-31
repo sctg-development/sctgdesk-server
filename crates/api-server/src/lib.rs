@@ -74,7 +74,7 @@ use base64::prelude::{Engine as _, BASE64_STANDARD};
 use rocket::{
     self, figment::Figment, get, post, response::status, serde::json::Json, Build, Rocket, State,
 };
-pub use state::{ApiState, UserPasswordInfo};
+pub use state::{signed_in, ApiState, UserPasswordInfo};
 use utils::{
     include_png_as_base64, unwrap_or_return, uuid_into_guid, AbTagRenameRequest, AddUserRequest,
     AddressBook, DeleteUserRequest, EnableUserRequest, GroupsResponse, OidcSettingsResponse,
@@ -124,6 +124,7 @@ async fn options(_path: PathBuf) -> Result<(), std::io::Error> {
 
 pub async fn build_rocket(figment: Figment) -> Rocket<Build> {
     let state = ApiState::new_with_db("db_v2.sqlite3").await;
+    s3software::warn_if_published_secret();
 
     let rocket = rocket::custom(figment)
         .attach(CORS)
@@ -286,7 +287,8 @@ async fn login(
         access_token,
     };
 
-    log::debug!("login: {:?}", request);
+    // never the request: it holds the password
+    log::debug!("login: {:?} on {:?}", request.username, request.id);
     state
         .record_device_login(&request.username, &request.id)
         .await;
@@ -397,9 +399,6 @@ async fn ab_get_handler(
     // Check if the server is in maintenance mode
     state.check_maintenance().await;
 
-    // Debug log the reply
-    log::debug!("ab get reply: {:?}", Json(&reply));
-
     // Return the reply as JSON
     Ok(Json(reply))
 }
@@ -412,11 +411,10 @@ async fn ab(
     user: AuthenticatedUser,
     request: Json<AbRequest>,
 ) -> Result<(), status::Unauthorized<()>> {
-    log::debug!("ab: {:?}", request);
-
     let ab = request.data.clone();
 
-    log::debug!("new ab: {:?}", &ab);
+    // not its content: an address book holds passwords of devices
+    log::debug!("new ab: {} bytes", ab.len());
 
     let ab = AddressBook {
         ab,
@@ -457,7 +455,7 @@ async fn current_user(
     user: AuthenticatedUser,
     request: Json<CurrentUserRequest>,
 ) -> Result<Json<CurrentUserResponse>, status::Unauthorized<()>> {
-    log::debug!("current_user authenticated request: {:?}", request);
+    log::debug!("current_user request of the device {:?}", request.id);
 
     let username = unwrap_or_return!(state
         .get_current_user_name(&user.info)
@@ -870,7 +868,8 @@ async fn user_password_put(
 /// # Where the web client is
 ///
 /// Public. The URL of the web client the console opens to control a device (`WEB_CLIENT_URL`), or `null`
-/// when none is configured.
+/// when none is configured. `login_required` tells the web client that hbbs refuses signed-out users
+/// (`--logged-in-only`).
 #[openapi(tag = "webconsole")]
 #[get("/api/webclient", format = "application/json")]
 async fn webclient() -> Json<WebClientResponse> {
@@ -878,7 +877,17 @@ async fn webclient() -> Json<WebClientResponse> {
         .ok()
         .map(|u| u.trim().to_string())
         .filter(|u| is_valid_web_client_url(u));
-    Json(WebClientResponse { url })
+    Json(WebClientResponse {
+        url,
+        login_required: logged_in_only(),
+    })
+}
+
+/// hbbs runs with `--logged-in-only` (or `LOGGED_IN_ONLY=Y`): it refuses to connect a user who is not signed in.
+fn logged_in_only() -> bool {
+    env::var("LOGGED_IN_ONLY")
+        .unwrap_or_default()
+        .eq_ignore_ascii_case("Y")
 }
 
 /// Tells whether `WEB_CLIENT_URL` can be handed to the console.
@@ -951,9 +960,7 @@ async fn client_config(
             .await
             .ok()
             .and_then(|page| custom_download_page(&page)),
-        logged_in_only: env::var("LOGGED_IN_ONLY")
-            .unwrap_or_default()
-            .eq_ignore_ascii_case("Y"),
+        logged_in_only: logged_in_only(),
     })
 }
 
@@ -1175,7 +1182,7 @@ async fn logout(
     user: AuthenticatedUser,
     request: Json<CurrentUserRequest>,
 ) -> Result<Json<LogoutReply>, status::Unauthorized<()>> {
-    log::debug!("logout: {:?}", request);
+    log::debug!("logout on the device {:?}", request.id);
 
     let _ = unwrap_or_return!(state
         .user_logout(&user.info)
@@ -1211,7 +1218,8 @@ async fn logout(
 #[openapi(tag = "peer")]
 #[post("/api/heartbeat", format = "application/json", data = "<request>")]
 async fn heartbeat(state: &State<ApiState>, request: Json<HeartbeatRequest>) -> String {
-    log::debug!("heartbeat: {:?}", request);
+    // without the uuid, which the server accepts as proof of being the device
+    log::debug!("heartbeat: {:?} version {}", request.id, request.ver);
     let heartbeat = request.0;
     let res = state.update_heartbeat(heartbeat).await;
     log::debug!("res: {:?}", res);
@@ -1723,9 +1731,7 @@ async fn oidc_auth(
     state: &State<ApiState>,
     request: ExtendedJson<OidcAuthRequest>,
 ) -> Json<OidcAuthUrl> {
-    log::debug!("oidc_auth: {:?}", request);
     let headers = request.headers();
-    log::debug!("headers: {:?}", headers);
     let request = request.data;
 
     let uuid_code = Uuid::new_v4().to_string();
@@ -1794,7 +1800,8 @@ async fn oidc_auth(
             },
         )
         .await;
-    log::debug!("uuid_code: {:?}", uuid_code);
+    // not `uuid_code`: whoever has it receives the session at the end of the sign-in
+    log::debug!("oidc_auth: sign-in started");
 
     Json(OidcAuthUrl {
         url: redirect_url.clone(),
@@ -1892,7 +1899,7 @@ async fn oidc_state(
     id: &str,
     uuid: &str,
 ) -> Json<Option<OidcResponse>> {
-    log::debug!("oidc_state: {:?} {:?} {:?}", code, id, uuid);
+    log::debug!("oidc_state of the device {:?}", id);
 
     let res = state.oidc_check_session(code.to_string()).await;
 
@@ -2506,6 +2513,16 @@ async fn user_add(
     Ok(Json(response))
 }
 
+/// The `msg` of an answer when a user could not be disabled or deleted (the console shows a failure when it is not
+/// "success").
+fn user_change_error(error: state::UserChangeError) -> &'static str {
+    match error {
+        state::UserChangeError::NotFound => "error: Unknown user",
+        state::UserChangeError::LastAdmin => "error: The last active administrator must be kept",
+        state::UserChangeError::Internal => "error: Internal error",
+    }
+}
+
 /// # Delete user
 ///
 /// This function is an API endpoint that deletes a user.
@@ -2530,14 +2547,15 @@ async fn user_delete(
     let delete_users = request.0;
 
     let mut count = 0;
+    let mut msg = "success";
     for uuid in delete_users.rows {
-        let res = state.user_delete(uuid.as_str()).await;
-        if res.is_some() {
-            count += 1;
+        match state.user_delete(uuid.as_str()).await {
+            Ok(()) => count += 1,
+            Err(e) => msg = user_change_error(e),
         }
     }
     let response = UsersResponse {
-        msg: "success".to_string(),
+        msg: msg.to_string(),
         total: count,
         data: "[{}]".to_string(),
     };
@@ -2569,16 +2587,18 @@ async fn user_enable(
     let enable_users = request.0;
 
     let mut count = 0;
+    let mut msg = "success";
     for uuid in enable_users.rows {
-        let res = state
+        match state
             .user_change_status(uuid.as_str(), enable_users.disable)
-            .await;
-        if res.is_some() {
-            count += 1;
+            .await
+        {
+            Ok(()) => count += 1,
+            Err(e) => msg = user_change_error(e),
         }
     }
     let response = UsersResponse {
-        msg: "success".to_string(),
+        msg: msg.to_string(),
         total: count,
         data: "[{}]".to_string(),
     };
@@ -2635,10 +2655,14 @@ async fn user_update(
         user_update.group_name = None;
     }
     // an update that could not be applied (e.g. an unknown group) is reported instead of answering "success"
-    if state.user_update(guid, user_update).await.is_none() {
-        return Err(status::Custom(Status::NotFound, ()));
+    match state.user_update(guid, user_update).await {
+        Ok(()) => Ok(Json(response)),
+        Err(state::UserChangeError::NotFound) => Err(status::Custom(Status::NotFound, ())),
+        Err(state::UserChangeError::LastAdmin) => Err(status::Custom(Status::Conflict, ())),
+        Err(state::UserChangeError::Internal) => {
+            Err(status::Custom(Status::InternalServerError, ()))
+        }
     }
-    Ok(Json(response))
 }
 
 /// # Add OIDC Provider
@@ -2787,11 +2811,11 @@ async fn device_group_accessible(
 /// <pre>
 /// [s3config]<br>
 /// Page = "https://github.com/rustdesk/rustdesk/releases/latest"<br>
-/// Endpoint = "https://compat.objectstorage.eu-london-1.oraclecloud.com"<br>
-/// Region = "eu-london-1"<br>
-/// AccessKey = "c324ead11faa0d87337c07ddc4a1129fab76188d"<br>
-/// SecretKey = "GJurV55f/LD36kjZFpchZMj/uvgTqxHyFkBchUUa8KA="<br>
-/// Bucket = "aezoz24elapn"<br>
+/// Endpoint = "https://s3.example.org"<br>
+/// Region = "us-east-1"<br>
+/// AccessKey = "your_access_key"<br>
+/// SecretKey = "your_secret_key"<br>
+/// Bucket = "your_bucket"<br>
 /// Windows64Key = "master/sctgdesk-releases/sctgdesk-1.2.4-x86_64.exe"<br>
 /// Windows32Key = "master/sctgdesk-releases/sctgdesk-1.2.4-i686.exe"<br>
 /// OSXKey = "master/sctgdesk-releases/sctgdesk-1.2.4.dmg"<br>
@@ -3828,5 +3852,93 @@ op = "github"
             assert_eq!(status, Status::Ok);
             assert_eq!(body, "[]");
         }
+    }
+}
+
+/// End-to-end tests of `GET /api/peers` (issue #124): RustDesk desktop clients filter the Groups
+/// tab by `user_name` and `device_group_name`, so the endpoint must return those fields.
+#[cfg(test)]
+mod peers_api_tests {
+    use super::*;
+    use rocket::http::Header;
+    use rocket::local::asynchronous::Client;
+
+    #[rocket::async_test]
+    async fn peers_endpoint_returns_user_and_device_group_name() {
+        let dir = std::env::temp_dir().join(format!(
+            "peers-api-{}-{}",
+            std::process::id(),
+            Uuid::new_v4()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let db_path = dir.join("db.sqlite3");
+
+        let state = state::ApiState::new_with_db(&db_path).await;
+        state
+            .add_user(AddUserRequest {
+                name: "bob".into(),
+                password: "pw-bob".into(),
+                confirm_password: "pw-bob".into(),
+                email: "bob@example.org".into(),
+                is_admin: false,
+                group_name: "Default".into(),
+            })
+            .await;
+
+        let (_, token) = state
+            .user_login(
+                &"bob".to_string(),
+                UserPasswordInfo::from_password("pw-bob"),
+                false,
+            )
+            .await
+            .expect("bob login");
+
+        // Insert a peer via SQLite and assign ownership via login, mirroring real client flow.
+        {
+            let pool = sqlx::SqlitePool::connect(&format!("sqlite://{}", db_path.display()))
+                .await
+                .unwrap();
+            sqlx::query(
+                r#"INSERT INTO peer (guid, id, uuid, pk, status, note, info)
+                   VALUES (?, '200000001', ?, X'00', 1, 'Bob desktop', '{"hostname":"bob-pc"}')"#,
+            )
+            .bind(Uuid::new_v4().as_bytes().to_vec())
+            .bind(Uuid::new_v4().as_bytes().to_vec())
+            .execute(&pool)
+            .await
+            .unwrap();
+        }
+        state.record_device_login("bob", "200000001").await;
+
+        let rocket = rocket::build()
+            .manage(state)
+            .mount("/", openapi_get_routes![peers]);
+        let client = Client::tracked(rocket).await.unwrap();
+
+        let response = client
+            .get("/api/peers?current=1&pageSize=100&accessible&status=1")
+            .header(ContentType::JSON)
+            .header(Header::new(
+                "Authorization",
+                format!("Bearer {}", token.to_base64()),
+            ))
+            .dispatch()
+            .await;
+
+        assert_eq!(response.status(), Status::Ok);
+        let body: serde_json::Value =
+            serde_json::from_str(&response.into_string().await.unwrap()).unwrap();
+        let data = body["data"].as_array().expect("data array");
+        assert_eq!(data.len(), 1);
+        assert_eq!(data[0]["id"], "200000001");
+        assert_eq!(data[0]["user_name"], "bob");
+        assert_eq!(data[0]["device_group_name"], "Default");
+        assert_eq!(data[0]["note"], "Bob desktop");
+        assert_eq!(data[0]["info"]["device_name"], "bob-pc");
+        assert_eq!(data[0]["info"]["hostname"], "bob-pc");
+        assert!(!data[0]["user"].as_str().unwrap_or_default().is_empty());
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

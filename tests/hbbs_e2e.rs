@@ -285,6 +285,10 @@ fn create_symmetric_key_msg(their_pk_b: [u8; 32]) -> (Bytes, Bytes, secretbox::K
 
 /// Connects to the rendezvous server and performs the key exchange as the client does.
 async fn connect_and_exchange_keys(public_key: &str) -> ResultType<Stream> {
+    connect_and_exchange_keys_at("127.0.0.1", public_key).await
+}
+
+async fn connect_and_exchange_keys_at(host: &str, public_key: &str) -> ResultType<Stream> {
     use base64::Engine;
     let rs_pk = base64::engine::general_purpose::STANDARD
         .decode(public_key)
@@ -293,7 +297,7 @@ async fn connect_and_exchange_keys(public_key: &str) -> ResultType<Stream> {
         .map(sign::PublicKey)
         .ok_or_else(|| hbb_common::anyhow::anyhow!("invalid public key"))?;
     let mut conn =
-        socket_client::connect_tcp(format!("127.0.0.1:{RENDEZVOUS_PORT}"), CONNECT_TIMEOUT).await?;
+        socket_client::connect_tcp(format!("{host}:{RENDEZVOUS_PORT}"), CONNECT_TIMEOUT).await?;
     let first = timeout(READ_TIMEOUT, conn.next())
         .await?
         .ok_or_else(|| hbb_common::anyhow::anyhow!("no first message"))??;
@@ -347,7 +351,13 @@ async fn connect_and_exchange_keys(public_key: &str) -> ResultType<Stream> {
 
 /// Sends a punch hole request with `token` and returns its answer within 15 s.
 async fn punch_hole(public_key: &str, token: &str) -> PunchHoleResponse {
-    let mut conn = connect_and_exchange_keys(public_key).await.unwrap();
+    punch_hole_at("127.0.0.1", public_key, token).await
+}
+
+async fn punch_hole_at(host: &str, public_key: &str, token: &str) -> PunchHoleResponse {
+    let mut conn = connect_and_exchange_keys_at(host, public_key)
+        .await
+        .unwrap();
     let mut msg = RendezvousMessage::new();
     msg.set_punch_hole_request(PunchHoleRequest {
         id: "123456789".into(),
@@ -435,6 +445,311 @@ async fn logged_in_only_checks_tokens_on_the_configured_api_port() {
             .contains("session expired"),
         "unexpected answer: {answer:?}"
     );
+}
+
+/// A device registered over UDP, which is where `hbbs` writes to it.
+fn register_device(id: &str) -> std::net::UdpSocket {
+    let device = std::net::UdpSocket::bind(("127.0.0.1", 0)).unwrap();
+    device.connect(("127.0.0.1", RENDEZVOUS_PORT)).unwrap();
+    let mut msg = RendezvousMessage::new();
+    msg.set_register_pk(RegisterPk {
+        id: id.into(),
+        uuid: "uuid".into(),
+        pk: "pk".into(),
+        ..Default::default()
+    });
+    device.send(&msg.write_to_bytes().unwrap()).unwrap();
+    match received_by(&device, 5_000) {
+        Some(rendezvous_message::Union::RegisterPkResponse(r)) => {
+            assert_eq!(r.result, register_pk_response::Result::OK.into())
+        }
+        other => panic!("expected a RegisterPkResponse, got {other:?}"),
+    }
+    device
+}
+
+fn received_by(device: &std::net::UdpSocket, ms: u64) -> Option<rendezvous_message::Union> {
+    device
+        .set_read_timeout(Some(Duration::from_millis(ms)))
+        .unwrap();
+    let mut buf = [0u8; 1500];
+    let n = device.recv(&mut buf).ok()?;
+    RendezvousMessage::parse_from_bytes(&buf[..n])
+        .unwrap()
+        .union
+}
+
+/// Asks for a relayed connection as `request_relay` of the client does (it sends no key), and returns the connection.
+async fn request_relay(public_key: &str, token: &str) -> Stream {
+    let mut conn = connect_and_exchange_keys(public_key).await.unwrap();
+    let mut msg = RendezvousMessage::new();
+    msg.set_request_relay(RequestRelay {
+        id: "123456789".into(),
+        uuid: "relay-uuid".into(),
+        token: token.into(),
+        ..Default::default()
+    });
+    conn.send(&msg).await.unwrap();
+    conn
+}
+
+/// Why the server refused a relayed connection. The client gives up and shows it.
+async fn relay_refusal(conn: &mut Stream) -> String {
+    let answer = conn
+        .next_timeout(15_000)
+        .await
+        .expect("no answer to the relay request")
+        .unwrap();
+    match RendezvousMessage::parse_from_bytes(&answer).unwrap().union {
+        Some(rendezvous_message::Union::RelayResponse(r)) => r.refuse_reason,
+        other => panic!("expected a RelayResponse, got {other:?}"),
+    }
+}
+
+#[hbb_common::tokio::test(crate = "hbb_common::tokio")]
+async fn logged_in_only_also_covers_relay_requests() {
+    let _lock = ONE_SERVER_AT_A_TIME
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let server = Server::start(&["--logged-in-only"], &[]);
+    let key = server.public_key();
+    let device = register_device("123456789");
+    let live = login(&server, "admin", "Hello,world!", "ADMIN");
+    let ended = login(&server, "admin", "Hello,world!", "ADMIN");
+    let logout = r#"{"id":"ADMIN","uuid":"ZTJl"}"#;
+    assert_eq!(
+        server.http("POST", "/api/logout", Some(&ended), logout).0,
+        200
+    );
+
+    for (token, expected) in [
+        ("", "You have not logged in"),
+        ("abc", "session expired"),
+        (&ended, "session expired"),
+    ] {
+        let mut conn = request_relay(&key, token).await;
+        let got = received_by(&device, 1_000);
+        assert!(got.is_none(), "token {token:?} reached the device: {got:?}");
+        let refusal = relay_refusal(&mut conn).await;
+        assert!(refusal.contains(expected), "token {token:?}: {refusal:?}");
+    }
+
+    let _conn = request_relay(&key, &live).await;
+    match received_by(&device, 10_000) {
+        Some(rendezvous_message::Union::RequestRelay(r)) => assert_eq!(r.uuid, "relay-uuid"),
+        other => panic!("expected a RequestRelay, got {other:?}"),
+    }
+}
+
+#[hbb_common::tokio::test(crate = "hbb_common::tokio")]
+async fn relay_requests_need_no_login_by_default() {
+    let _lock = ONE_SERVER_AT_A_TIME
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let server = Server::start(&[], &[]);
+    let device = register_device("123456789");
+    let _conn = request_relay(&server.public_key(), "").await;
+    match received_by(&device, 5_000) {
+        Some(rendezvous_message::Union::RequestRelay(r)) => assert_eq!(r.uuid, "relay-uuid"),
+        other => panic!("expected a RequestRelay, got {other:?}"),
+    }
+}
+
+/// The web client asks before anybody is signed in, and shows only its login when the answer is true.
+#[hbb_common::tokio::test(crate = "hbb_common::tokio")]
+async fn the_web_client_is_told_whether_a_login_is_required() {
+    let _lock = ONE_SERVER_AT_A_TIME
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let cases: [(&[&str], &[(&str, &str)], bool); 3] = [
+        (&[], &[], false),
+        (&["--logged-in-only"], &[], true),
+        (&[], &[("LOGGED_IN_ONLY", "y")], true),
+    ];
+    for (args, env, expected) in cases {
+        let server = Server::start(args, env);
+        let (status, answer) = server.http("GET", "/api/webclient", None, "");
+        assert_eq!(status, 200, "{answer}");
+        let answer: serde_json::Value = serde_json::from_str(&answer).unwrap();
+        assert_eq!(answer["login_required"], expected, "{args:?} {env:?}");
+    }
+}
+
+// ---- which devices are online ----
+
+/// This machine from outside: hbbs treats the loopback in another way (local commands, never a logged in address).
+fn own_address() -> std::net::IpAddr {
+    local_ip_address::local_ip().expect("these tests need a network interface")
+}
+
+/// The next message that is not the offer of a key exchange.
+async fn next_message(conn: &mut Stream) -> rendezvous_message::Union {
+    loop {
+        let bytes = conn.next_timeout(5_000).await.expect("no answer").unwrap();
+        match RendezvousMessage::parse_from_bytes(&bytes).unwrap().union {
+            Some(rendezvous_message::Union::KeyExchange(_)) => {}
+            Some(message) => return message,
+            None => panic!("empty message"),
+        }
+    }
+}
+
+/// Registers the device `id` from `host` over UDP, where hbbs then sees it online for 30 s.
+async fn register(host: std::net::IpAddr, id: &str) {
+    let udp = std::net::UdpSocket::bind((host, 0)).unwrap();
+    udp.connect((host, RENDEZVOUS_PORT)).unwrap();
+    let mut msg = RendezvousMessage::new();
+    msg.set_register_pk(RegisterPk {
+        id: id.into(),
+        uuid: format!("uuid of {id}").into_bytes().into(),
+        pk: vec![7; 32].into(),
+        ..Default::default()
+    });
+    udp.send(&msg.write_to_bytes().unwrap()).unwrap();
+    match received_by(&udp, 5_000) {
+        Some(rendezvous_message::Union::RegisterPkResponse(r)) => {
+            assert_eq!(r.result, register_pk_response::Result::OK.into())
+        }
+        other => panic!("expected a RegisterPkResponse, got {other:?}"),
+    }
+    // then its heartbeat: an unchanged key alone does not put it online again after a restart
+    udp.send(&register_peer_msg(id).write_to_bytes().unwrap())
+        .unwrap();
+    match received_by(&udp, 5_000) {
+        Some(rendezvous_message::Union::RegisterPeerResponse(r)) => assert!(!r.request_pk),
+        other => panic!("expected a RegisterPeerResponse, got {other:?}"),
+    }
+}
+
+/// The states as the client asks them, from outside, for "online001", an id that does not exist, and "online001".
+async fn online_states() -> Vec<u8> {
+    let nat_port = RENDEZVOUS_PORT - 1;
+    let mut conn =
+        socket_client::connect_tcp(format!("{}:{nat_port}", own_address()), CONNECT_TIMEOUT)
+            .await
+            .unwrap();
+    let mut msg = RendezvousMessage::new();
+    msg.set_online_request(OnlineRequest {
+        id: "online001".into(),
+        peers: vec!["online001".into(), "nobody999".into(), "online001".into()],
+        ..Default::default()
+    });
+    conn.send(&msg).await.unwrap();
+    match next_message(&mut conn).await {
+        rendezvous_message::Union::OnlineResponse(r) => r.states.to_vec(),
+        other => panic!("expected an OnlineResponse, got {other:?}"),
+    }
+}
+
+const SEEN_ONLINE: [u8; 1] = [0b1010_0000];
+const ALL_OFFLINE: [u8; 1] = [0];
+
+#[hbb_common::tokio::test(crate = "hbb_common::tokio")]
+async fn anybody_sees_who_is_online_by_default() {
+    let _lock = ONE_SERVER_AT_A_TIME
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let _server = Server::start(&["--logged-in-only"], &[]);
+    register("127.0.0.1".parse().unwrap(), "online001").await;
+    assert_eq!(online_states().await, SEEN_ONLINE);
+}
+
+#[hbb_common::tokio::test(crate = "hbb_common::tokio")]
+async fn the_device_of_a_user_opens_the_online_states_to_its_address() {
+    let _lock = ONE_SERVER_AT_A_TIME
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let args = ["--logged-in-only", "--online-logged-in-only"];
+    let mut server = Server::start(&args, &[]);
+    register("127.0.0.1".parse().unwrap(), "online001").await;
+    assert_eq!(online_states().await, ALL_OFFLINE);
+    // anybody can register a device: it does not count while nobody is logged in on it
+    register(own_address(), "stranger1").await;
+    assert_eq!(online_states().await, ALL_OFFLINE);
+    // the login comes from the loopback, which does not count: only the device links it to the address
+    login(&server, "admin", "Hello,world!", "stranger1");
+    assert_eq!(online_states().await, SEEN_ONLINE);
+    // the owner is in the database, so a restart does not lose it
+    server.restart(&args);
+    register("127.0.0.1".parse().unwrap(), "online001").await;
+    assert_eq!(online_states().await, ALL_OFFLINE);
+    register(own_address(), "stranger1").await;
+    assert_eq!(online_states().await, SEEN_ONLINE);
+}
+
+#[hbb_common::tokio::test(crate = "hbb_common::tokio")]
+async fn a_token_opens_the_online_states_to_the_address_it_comes_from() {
+    let _lock = ONE_SERVER_AT_A_TIME
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    // the address of an API request, as a reverse proxy passes it
+    let server = Server::start(&[], &[("ONLINE_LOGGED_IN_ONLY", "Y")]);
+    register("127.0.0.1".parse().unwrap(), "online001").await;
+    let token = login(&server, "admin", "Hello,world!", "not registered");
+    let list_devices = |token: &str| {
+        let headers = format!(
+            "X-Real-IP: {}\r\nAuthorization: Bearer {token}\r\nAccept: application/json\r\n",
+            own_address()
+        );
+        server
+            .get_with_headers("/api/peers?current=1&pageSize=1", &headers)
+            .0
+    };
+    assert_eq!(list_devices("AAAA"), 401);
+    assert_eq!(online_states().await, ALL_OFFLINE);
+    assert_eq!(list_devices(&token), 200);
+    assert_eq!(online_states().await, SEEN_ONLINE);
+    drop(server);
+
+    // the address of a connection request
+    let server = Server::start(&["--logged-in-only", "--online-logged-in-only"], &[]);
+    register("127.0.0.1".parse().unwrap(), "online001").await;
+    let token = login(&server, "admin", "Hello,world!", "not registered");
+    let public_key = server.public_key();
+    let host = own_address().to_string();
+    punch_hole_at(&host, &public_key, "abc").await;
+    assert_eq!(online_states().await, ALL_OFFLINE);
+    punch_hole_at(&host, &public_key, &token).await;
+    assert_eq!(online_states().await, SEEN_ONLINE);
+}
+
+/// The web client and the clients with "Use WebSocket" ask on the WebSocket port, where the proxy names them.
+#[hbb_common::tokio::test(crate = "hbb_common::tokio")]
+async fn the_online_states_are_closed_on_websocket_too() {
+    let _lock = ONE_SERVER_AT_A_TIME
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    // `online` asks from this address
+    const ASKING: &str = "198.51.100.200";
+    let args = ["--logged-in-only", "--online-logged-in-only"];
+    let server = Server::start(&args, BEHIND_A_PROXY);
+    let (_target, result) = ws_register("198.51.100.1", "online001", "uuid-a");
+    assert_eq!(result, register_pk_response::Result::OK);
+    assert_eq!(online(&["online001"]), [false]);
+    // a session of the web client, whose requests to the API come through the same proxy
+    let token = login(&server, "admin", "Hello,world!", "not registered");
+    let headers = format!(
+        "X-Real-IP: {ASKING}\r\nAuthorization: Bearer {token}\r\nAccept: application/json\r\n"
+    );
+    let (status, ..) = server.get_with_headers("/api/peers?current=1&pageSize=1", &headers);
+    assert_eq!(status, 200);
+    assert_eq!(online(&["online001", "nobody999"]), [true, false]);
+
+    // a new server does not know the address of that session: only a device can open it
+    drop(server);
+    let server = Server::start(&args, BEHIND_A_PROXY);
+    let (_target, _) = ws_register("198.51.100.1", "online001", "uuid-a");
+    let (_own, _) = ws_register(ASKING, "stranger1", "uuid-b");
+    assert_eq!(online(&["online001"]), [false]);
+    login(&server, "admin", "Hello,world!", "stranger1");
+    assert_eq!(online(&["online001"]), [true]);
+    // a disabled user has no session any more, but still owns the device
+    let pool = hbbs_database(&server).await;
+    sqlx::query(r#"UPDATE "user" SET status = 0"#)
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(online(&["online001"]), [false]);
 }
 
 // ---- the history of the connections, with the protocol of the RustDesk clients (issue #29) ----
@@ -1168,6 +1483,76 @@ fn hbbr_answers_its_probes() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// Both ends of a session often reach hbbr at the same moment. Each round is one session, over its WebSocket port: over
+/// TCP, hbbr takes 127.0.0.1 for its administrator.
+#[test]
+fn hbbr_pairs_two_ends_that_arrive_together() {
+    const ROUNDS: usize = 1_000;
+    let _lock = ONE_SERVER_AT_A_TIME
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    // the port and the second next one, for the WebSockets, have to be free
+    let port = loop {
+        let first = TcpListener::bind(("0.0.0.0", 0)).unwrap();
+        let port = first.local_addr().unwrap().port();
+        if port < 65_000 && TcpListener::bind(("0.0.0.0", port + 2)).is_ok() {
+            break port;
+        }
+    };
+    let dir = std::env::temp_dir().join(format!("hbbr-pairs-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut child = Command::new(env!("CARGO_BIN_EXE_hbbr"))
+        .arg(format!("--port={port}"))
+        .current_dir(&dir)
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let start = Instant::now();
+    while TcpStream::connect(("127.0.0.1", port + 2)).is_err() {
+        assert!(start.elapsed() < STARTUP_TIMEOUT, "hbbr did not start");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+
+    let connect = || {
+        let stream = TcpStream::connect(("127.0.0.1", port + 2)).unwrap();
+        stream.set_nodelay(true).unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        let url = format!("ws://127.0.0.1:{}/", port + 2);
+        tungstenite::client(url, stream).unwrap().0
+    };
+    let together = std::sync::Barrier::new(2);
+    // the first session whose ends did not hear from each other
+    let lost = (0..ROUNDS).find(|round| {
+        let mut msg = RendezvousMessage::new();
+        msg.set_request_relay(RequestRelay {
+            uuid: format!("session {round}"),
+            ..Default::default()
+        });
+        let request = msg.write_to_bytes().unwrap();
+        let hears_the_other = |ws: &mut tungstenite::WebSocket<TcpStream>| {
+            let request = tungstenite::Message::Binary(request.clone());
+            let hello = tungstenite::Message::Binary(b"hello".to_vec());
+            together.wait();
+            ws.send(request).is_ok()
+                && ws.send(hello.clone()).is_ok()
+                && ws.read().is_ok_and(|m| m == hello)
+        };
+        let (mut a, mut b) = (connect(), connect());
+        let paired = std::thread::scope(|s| {
+            let other = s.spawn(|| hears_the_other(&mut b));
+            hears_the_other(&mut a) & other.join().unwrap()
+        });
+        !paired
+    });
+    let _ = child.kill();
+    let _ = child.wait();
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(lost, None);
+}
+
 // ---- the backup downloaded by an administrator (--allow-remote-backup) ----
 
 #[hbb_common::tokio::test(crate = "hbb_common::tokio")]
@@ -1389,6 +1774,1433 @@ async fn a_group_is_deleted_only_when_it_has_no_user() {
     );
 }
 
+/// The server accepts the uuid of a device as proof of being that device (`/api/sysinfo`, `/api/heartbeat`,
+/// `RegisterPk`). Before the fix `GET /api/peers` gave it to every user who could see the device.
+#[hbb_common::tokio::test(crate = "hbb_common::tokio")]
+async fn the_uuid_of_a_device_is_not_given_to_any_user() {
+    let _lock = ONE_SERVER_AT_A_TIME
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let server = Server::start(&[], &[]);
+    let admin = login(&server, "admin", "Hello,world!", "ADMIN");
+    for user in ["alice", "bob"] {
+        let body = format!(
+            r#"{{"name":"{user}","password":"pw-{user}-123","confirm-password":"pw-{user}-123","email":"{user}@x.org","is_admin":false,"group_name":"Default"}}"#
+        );
+        assert_eq!(server.http("POST", "/api/user", Some(&admin), &body).0, 200);
+    }
+    let pool = sqlx::sqlite::SqlitePoolOptions::new()
+        .max_connections(1)
+        .connect(&format!("sqlite://{}/db_v2.sqlite3", server.dir.display()))
+        .await
+        .expect("the database of hbbs");
+    // "dXVpZC1h" is the base64 of "uuid-a", which is how a client sends it
+    sqlx::query(
+        "INSERT INTO peer (guid, id, uuid, pk, info) VALUES (randomblob(16), 'PEER_A', CAST('uuid-a' AS BLOB), randomblob(32), '{}')",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let alice = login(&server, "alice", "pw-alice-123", "PEER_A");
+    let bob = login(&server, "bob", "pw-bob-123", "");
+
+    // the reports of the device still work, and the uuid stays in the stored record
+    let sysinfo = r#"{"cpu":"cpu-a","hostname":"host-a","id":"PEER_A","memory":"8GB","os":"linux / Ubuntu","username":"user-a","uuid":"dXVpZC1h","version":"1.5.5"}"#;
+    let (status, answer) = server.http("POST", "/api/sysinfo", None, sysinfo);
+    assert_eq!((status, answer.as_str()), (200, "SYSINFO_UPDATED"));
+    let last_online = || async {
+        sqlx::query_scalar::<_, String>("SELECT last_online FROM peer WHERE id = 'PEER_A'")
+            .fetch_one(&pool)
+            .await
+            .unwrap()
+    };
+    let before = last_online().await;
+    let heartbeat = r#"{"id":"PEER_A","modified_at":0,"uuid":"dXVpZC1h","ver":1005005}"#;
+    assert_eq!(
+        server.http("POST", "/api/heartbeat", None, heartbeat).0,
+        200
+    );
+    assert_ne!(last_online().await, before);
+    let stored: String = sqlx::query_scalar("SELECT info FROM peer WHERE id = 'PEER_A'")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(json(&stored)["uuid"], "dXVpZC1h");
+
+    // bob sees the device of alice, who is in his group
+    for (user, token) in [("alice", &alice), ("bob", &bob), ("admin", &admin)] {
+        let (status, body) = server.http("GET", "/api/peers", Some(token), "");
+        assert_eq!(status, 200, "{user}: {body}");
+        let peers = json(&body);
+        assert_eq!(names(&peers, "id"), ["PEER_A"], "{user}: {body}");
+        let info = &peers["data"][0]["info"];
+        assert!(info.get("uuid").is_none(), "{user}: {body}");
+        assert!(!body.contains("dXVpZC1h"), "{user}: {body}");
+        for (field, value) in [
+            ("cpu", "cpu-a"),
+            ("hostname", "host-a"),
+            ("id", "PEER_A"),
+            ("memory", "8GB"),
+            ("os", "linux / Ubuntu"),
+            ("username", "user-a"),
+            ("version", "1.5.5"),
+        ] {
+            assert_eq!(info[field], value, "{user}: {field}");
+        }
+    }
+}
+
+/// The guid of a user, as an administrator reads it.
+fn guid_of(server: &Server, admin: &str, name: &str) -> String {
+    let (status, users) = server.http(
+        "GET",
+        "/api/user-list?current=1&pageSize=100",
+        Some(admin),
+        "",
+    );
+    assert_eq!(status, 200, "{users}");
+    json(&users)["data"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|u| u["name"] == name)
+        .unwrap_or_else(|| panic!("no user {name}: {users}"))["guid"]
+        .as_str()
+        .unwrap()
+        .to_owned()
+}
+
+fn add_user(server: &Server, admin: &str, name: &str, is_admin: bool) {
+    let body = format!(
+        r#"{{"name":"{name}","password":"pw-{name}-123","confirm-password":"pw-{name}-123","email":"{name}@x.org","is_admin":{is_admin},"group_name":"Default"}}"#
+    );
+    let (status, answer) = server.http("POST", "/api/user", Some(admin), &body);
+    assert_eq!(status, 200, "{answer}");
+}
+
+/// The rights of a session were read once, at the login: a disabled, demoted or deleted user kept them until the
+/// server restarted.
+#[test]
+fn disabling_demoting_or_deleting_a_user_applies_at_once() {
+    let _lock = ONE_SERVER_AT_A_TIME
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let server = Server::start(&[], &[]);
+    let admin = login(&server, "admin", "Hello,world!", "ADMIN");
+    for (name, is_admin) in [("bob", true), ("alice", false), ("carol", false)] {
+        add_user(&server, &admin, name, is_admin);
+    }
+    let session = |name: &str| login(&server, name, &format!("pw-{name}-123"), name);
+    let (bob, alice, carol) = (session("bob"), session("alice"), session("carol"));
+    let logged_in = |token: &str| server.post_with_bearer("/api/currentUser", token);
+    let admin_page = |token: &str| {
+        server
+            .http(
+                "GET",
+                "/api/user-list?current=1&pageSize=10",
+                Some(token),
+                "",
+            )
+            .0
+    };
+    let put = |body: String| {
+        let (status, answer) = server.http("PUT", "/api/user", Some(&admin), &body);
+        assert_eq!(status, 200, "{answer}");
+    };
+    let mut failures = Vec::new();
+    let mut check = |what: &str, got: u16, expected: u16| {
+        if got != expected {
+            failures.push(format!("{what}: {got} instead of {expected}"));
+        }
+    };
+
+    // demoted: still logged in, no longer an administrator
+    let guid = guid_of(&server, &admin, "bob");
+    check("bob, administrator", admin_page(&bob), 200);
+    put(format!(r#"{{"uuid":"{guid}","is_admin":false}}"#));
+    check("bob, demoted, on an admin route", admin_page(&bob), 401);
+    check("bob, demoted, still logged in", logged_in(&bob), 200);
+    put(format!(r#"{{"uuid":"{guid}","is_admin":true}}"#));
+    check("bob, promoted again", admin_page(&bob), 200);
+
+    // disabled: logged out, and enabling the account again does not revive the old session
+    let guid = guid_of(&server, &admin, "alice");
+    check("alice, active", logged_in(&alice), 200);
+    // the flag is the one the console sends: `disable` holds the new *active* state
+    let set_active = |active: bool| {
+        let body = format!(r#"{{"rows":["{guid}"],"disable":{active}}}"#);
+        let (status, answer) = server.http("POST", "/api/enable-users", Some(&admin), &body);
+        assert_eq!((status, &json(&answer)["msg"]), (200, &"success".into()));
+    };
+    set_active(false);
+    check("alice, disabled", logged_in(&alice), 401);
+    set_active(true);
+    check("alice, enabled again, old session", logged_in(&alice), 401);
+    let alice = session("alice");
+    check("alice, enabled again, new session", logged_in(&alice), 200);
+    put(format!(r#"{{"uuid":"{guid}","status":0}}"#));
+    check("alice, disabled by an update", logged_in(&alice), 401);
+
+    // deleted
+    let guid = guid_of(&server, &admin, "carol");
+    check("carol, active", logged_in(&carol), 200);
+    let (status, answer) = server.http(
+        "DELETE",
+        "/api/user",
+        Some(&admin),
+        &format!(r#"{{"rows":["{guid}"]}}"#),
+    );
+    assert_eq!((status, &json(&answer)["total"]), (200, &1.into()));
+    check("carol, deleted", logged_in(&carol), 401);
+
+    check("the administrator", admin_page(&admin), 200);
+    assert!(failures.is_empty(), "{failures:#?}");
+}
+
+/// The default administrator was inserted at every start if missing: deleting it brought it back at the next restart,
+/// with its public password.
+#[test]
+fn a_deleted_default_admin_does_not_come_back() {
+    let _lock = ONE_SERVER_AT_A_TIME
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let mut server = Server::start(&[], &[]);
+    let admin = login(&server, "admin", "Hello,world!", "ADMIN");
+    add_user(&server, &admin, "root2", true);
+    let root2 = login(&server, "root2", "pw-root2-123", "ROOT2");
+    let delete = |server: &Server, name: &str| {
+        let body = format!(r#"{{"rows":["{}"]}}"#, guid_of(server, &root2, name));
+        let (status, answer) = server.http("DELETE", "/api/user", Some(&root2), &body);
+        assert_eq!(status, 200, "{answer}");
+        json(&answer)
+    };
+    assert_eq!(delete(&server, "admin")["total"], 1);
+
+    let default_login =
+        r#"{"username":"admin","password":"Hello,world!","id":"E2E","uuid":"ZTJl"}"#;
+    assert_eq!(
+        server.http("POST", "/api/login", None, default_login).0,
+        401
+    );
+    server.restart(&[]);
+    assert_eq!(
+        server.http("POST", "/api/login", None, default_login).0,
+        401,
+        "the default administrator is back with its default password"
+    );
+    assert_eq!(
+        server.post_with_bearer("/api/currentUser", &admin),
+        401,
+        "the session of the deleted administrator is back"
+    );
+
+    // nothing recreates an administrator any more, so the last one cannot be deleted
+    let answer = delete(&server, "root2");
+    assert_eq!(answer["total"], 0, "{answer}");
+    // the console compares this text to explain the refusal (UsersCard.vue)
+    assert_eq!(
+        answer["msg"], "error: The last active administrator must be kept",
+        "{answer}"
+    );
+    login(&server, "root2", "pw-root2-123", "ROOT2");
+}
+
+/// Writes a device in the database of the server, with the uuid `uuid-a` (`dXVpZC1h` as the clients send it).
+async fn insert_devices(server: &Server, ids: &[&str]) -> sqlx::SqlitePool {
+    let pool = sqlx::sqlite::SqlitePoolOptions::new()
+        .max_connections(1)
+        .connect(&format!("sqlite://{}/db_v2.sqlite3", server.dir.display()))
+        .await
+        .expect("the database of hbbs");
+    for id in ids {
+        sqlx::query(
+            "INSERT INTO peer (guid, id, uuid, pk, info) VALUES (randomblob(16), ?, CAST('uuid-a' AS BLOB), randomblob(32), '{}')",
+        )
+        .bind(id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    }
+    pool
+}
+
+/// A machine keeps its uuid when its id changes: a report used to change every device with this uuid, whatever the id,
+/// and a report without uuid made the handler panic.
+#[hbb_common::tokio::test(crate = "hbb_common::tokio")]
+async fn a_device_report_needs_both_its_id_and_its_uuid() {
+    let _lock = ONE_SERVER_AT_A_TIME
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let server = Server::start(&[], &[]);
+    let pool = insert_devices(&server, &["OLD_ID", "NEW_ID"]).await;
+    let sysinfo = |id: &str, uuid: &str| {
+        let body = format!(r#"{{"id":"{id}","hostname":"host-{id}"{uuid}}}"#);
+        server.http("POST", "/api/sysinfo", None, &body)
+    };
+    let not_found = (200, "ID_NOT_FOUND".to_owned());
+    assert_eq!(sysinfo("NOBODY", r#","uuid":"dXVpZC1h""#), not_found);
+    assert_eq!(sysinfo("NEW_ID", r#","uuid":"b3RoZXI=""#), not_found);
+    assert_eq!(sysinfo("NEW_ID", r#","uuid":"%%%""#), not_found);
+    assert_eq!(sysinfo("NEW_ID", ""), not_found);
+    assert_eq!(
+        sysinfo("NEW_ID", r#","uuid":"dXVpZC1h""#),
+        (200, "SYSINFO_UPDATED".to_owned())
+    );
+    let heartbeat = r#"{"id":"NEW_ID","modified_at":0,"uuid":"dXVpZC1h","ver":1005005}"#;
+    assert_eq!(
+        server.http("POST", "/api/heartbeat", None, heartbeat).0,
+        200
+    );
+
+    let rows: Vec<(String, String, bool)> =
+        sqlx::query_as("SELECT id, info, last_online > '2020-01-01' FROM peer ORDER BY id")
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+    let (new, old) = (&rows[0], &rows[1]);
+    assert_eq!(json(&new.1)["hostname"], "host-NEW_ID");
+    assert!(new.2, "the device that reports is online");
+    assert_eq!((old.1.as_str(), old.2), ("{}", false), "the former id");
+}
+
+/// With `RUST_LOG=debug` the log held the passwords, the tokens, the uuids of the devices and the address books.
+#[hbb_common::tokio::test(crate = "hbb_common::tokio")]
+async fn the_debug_log_holds_no_secret() {
+    let _lock = ONE_SERVER_AT_A_TIME
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let server = Server::start(&[], &[("RUST_LOG", "debug")]);
+    insert_devices(&server, &["PEER_A"]).await;
+    // not the default administrator: its password is public, and in the SQL of the migrations
+    let admin = login(&server, "admin", "Hello,world!", "ADMIN");
+    add_user(&server, &admin, "alice", false);
+    let body = r#"{"username":"alice","password":"pw-alice-123","id":"PEER_A","uuid":"dXVpZC1h"}"#;
+    let (status, answer) = server.http("POST", "/api/login", None, body);
+    assert_eq!(status, 200, "{answer}");
+    let token = json(&answer)["access_token"].as_str().unwrap().to_owned();
+    let device = r#"{"id":"PEER_A","uuid":"dXVpZC1h"}"#;
+    let post = |path: &str, body: &str| server.http("POST", path, Some(&token), body).0;
+    assert_eq!(post("/api/currentUser", device), 200);
+    assert_eq!(
+        post(
+            "/api/heartbeat",
+            r#"{"id":"PEER_A","modified_at":0,"uuid":"dXVpZC1h","ver":1}"#
+        ),
+        200
+    );
+    assert_eq!(post("/api/sysinfo", device), 200);
+    assert_eq!(
+        post(
+            "/api/ab",
+            r#"{"data":"{\"peers\":[{\"id\":\"1\",\"password\":\"ab-secret\"}]}"}"#
+        ),
+        200
+    );
+    server.http(
+        "POST",
+        "/api/oidc/auth",
+        Some(&token),
+        r#"{"op":"github","id":"PEER_A","uuid":"dXVpZC1h"}"#,
+    );
+    server.http(
+        "GET",
+        "/api/oidc/auth-query?code=oidc-secret&id=PEER_A&uuid=dXVpZC1h",
+        None,
+        "",
+    );
+    // a login without `uuid` is refused before the handler, by Rocket, which quotes the body
+    let incomplete = r#"{"username":"alice","password":"pw-alice-123","id":"PEER_A"}"#;
+    assert_eq!(server.http("POST", "/api/login", None, incomplete).0, 422);
+    assert_eq!(post("/api/logout", device), 200);
+
+    // the last request is in the log: so are the others
+    assert!(!server.log_lines("logout on the device", 1).is_empty());
+    let log = std::fs::read_to_string(server.dir.join("hbbs.log")).unwrap();
+    assert!(
+        log.contains("login: \"alice\""),
+        "the login itself is logged"
+    );
+    let uuid_bytes = format!("{:?}", b"uuid-a".to_vec());
+    for secret in [
+        "pw-alice-123",
+        &token,
+        "dXVpZC1h",
+        "uuid-a",
+        &uuid_bytes,
+        "ab-secret",
+        "oidc-secret",
+    ] {
+        let lines: Vec<_> = log.lines().filter(|l| l.contains(secret)).collect();
+        assert!(lines.is_empty(), "{secret:?} is in the log: {lines:#?}");
+    }
+}
+
+/// Registers a device through the WebSocket port with a forged `X-Real-IP`, and returns the address that hbbs stored.
+async fn address_registered_with_a_header(server: &Server, id: &str) -> String {
+    use hbb_common::futures::{SinkExt, StreamExt};
+    use tokio_tungstenite::tungstenite::{client::IntoClientRequest, Message as WsMessage};
+    let mut request = "ws://127.0.0.1:21118".into_client_request().unwrap();
+    request
+        .headers_mut()
+        .insert("X-Real-IP", "203.0.113.7".parse().unwrap());
+    let (mut ws, _) = tokio_tungstenite::connect_async(request).await.unwrap();
+    let mut msg = RendezvousMessage::new();
+    msg.set_register_pk(RegisterPk {
+        id: id.into(),
+        uuid: "uuid-ws".into(),
+        pk: "pk".into(),
+        ..Default::default()
+    });
+    ws.send(WsMessage::Binary(msg.write_to_bytes().unwrap()))
+        .await
+        .unwrap();
+    // the answer to the registration, after the messages of the key exchange if there are any
+    let _ = timeout(5_000, async {
+        while let Some(Ok(WsMessage::Binary(bytes))) = ws.next().await {
+            let answer = RendezvousMessage::parse_from_bytes(&bytes).unwrap();
+            if let Some(rendezvous_message::Union::RegisterPkResponse(r)) = answer.union {
+                assert_eq!(r.result, register_pk_response::Result::OK.into());
+                return;
+            }
+        }
+    })
+    .await;
+    let pool = insert_devices(server, &[]).await;
+    let info: String = sqlx::query_scalar("SELECT info FROM peer WHERE id = ?")
+        .bind(id)
+        .fetch_one(&pool)
+        .await
+        .expect("the device is registered");
+    json(&info)["ip"].as_str().unwrap().to_owned()
+}
+
+/// Any client could write `X-Real-IP` and choose its address, which protects the key of a device.
+#[hbb_common::tokio::test(crate = "hbb_common::tokio")]
+async fn the_address_in_a_header_is_only_read_from_a_trusted_proxy() {
+    let _lock = ONE_SERVER_AT_A_TIME
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    {
+        let server = Server::start(&[], &[]);
+        let ip = address_registered_with_a_header(&server, "DEVICE_WS").await;
+        assert!(ip.ends_with("127.0.0.1"), "{ip}");
+        assert_eq!(server.log_lines("TRUSTED_PROXIES", 1).len(), 1);
+    }
+    let server = Server::start(&[], &[("TRUSTED_PROXIES", "127.0.0.1")]);
+    let ip = address_registered_with_a_header(&server, "DEVICE_WS").await;
+    assert!(ip.ends_with("203.0.113.7"), "{ip}");
+}
+
+// ---- "Change ID" of the client ----
+
+/// Registers a device over UDP, or sends any other `RegisterPk` that way.
+fn register_pk_over_udp(rk: RegisterPk) -> register_pk_response::Result {
+    let mut msg = RendezvousMessage::new();
+    msg.set_register_pk(rk);
+    let socket = std::net::UdpSocket::bind(("127.0.0.1", 0)).unwrap();
+    socket
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .unwrap();
+    socket
+        .send_to(
+            &msg.write_to_bytes().unwrap(),
+            ("127.0.0.1", RENDEZVOUS_PORT),
+        )
+        .unwrap();
+    let mut buf = [0u8; 1500];
+    let n = socket.recv(&mut buf).expect("no answer over UDP");
+    register_pk_result(&buf[..n]).expect("not a RegisterPkResponse")
+}
+
+/// Sends a `RegisterPk` over TCP as `check_id` of the client does: the key exchange offered by the server is skipped.
+async fn register_pk_over_tcp(rk: RegisterPk) -> register_pk_response::Result {
+    let mut conn =
+        socket_client::connect_tcp(format!("127.0.0.1:{RENDEZVOUS_PORT}"), CONNECT_TIMEOUT)
+            .await
+            .unwrap();
+    let mut msg = RendezvousMessage::new();
+    msg.set_register_pk(rk);
+    conn.send(&msg).await.unwrap();
+    for _ in 0..2 {
+        let answer = conn.next_timeout(5_000).await.expect("no answer").unwrap();
+        if let Some(result) = register_pk_result(&answer) {
+            return result;
+        }
+    }
+    panic!("no RegisterPkResponse");
+}
+
+/// Sends a `RegisterPk` to the WebSocket port, as a reverse proxy that forwards a client at `real_ip` does.
+fn register_pk_over_ws(rk: RegisterPk, real_ip: &str) -> register_pk_response::Result {
+    use tungstenite::{client::IntoClientRequest, Message as WsMessage};
+    let mut request = "ws://127.0.0.1:21118".into_client_request().unwrap();
+    request
+        .headers_mut()
+        .insert("X-Real-IP", real_ip.parse().unwrap());
+    let stream = TcpStream::connect(("127.0.0.1", 21118)).unwrap();
+    stream
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .unwrap();
+    let (mut ws, _) = tungstenite::client(request, stream).unwrap();
+    let mut msg = RendezvousMessage::new();
+    msg.set_register_pk(rk);
+    ws.send(WsMessage::Binary(msg.write_to_bytes().unwrap()))
+        .unwrap();
+    let answer = ws.read().expect("no answer").into_data();
+    register_pk_result(&answer).expect("not a RegisterPkResponse")
+}
+
+fn register_pk_result(bytes: &[u8]) -> Option<register_pk_response::Result> {
+    match RendezvousMessage::parse_from_bytes(bytes).unwrap().union {
+        Some(rendezvous_message::Union::RegisterPkResponse(r)) => {
+            Some(r.result.enum_value().unwrap())
+        }
+        Some(rendezvous_message::Union::KeyExchange(_)) => None,
+        other => panic!("unexpected answer {other:?}"),
+    }
+}
+
+fn registration(id: &str, uuid: &str, pk: &str) -> RegisterPk {
+    RegisterPk {
+        id: id.into(),
+        uuid: uuid.to_owned().into(),
+        pk: pk.to_owned().into(),
+        ..Default::default()
+    }
+}
+
+/// What the client sends: no pk.
+fn id_change(old_id: &str, id: &str, uuid: &str) -> RegisterPk {
+    RegisterPk {
+        old_id: old_id.into(),
+        ..registration(id, uuid, "")
+    }
+}
+
+type PeerRow = (Vec<u8>, Vec<u8>, Vec<u8>, Option<Vec<u8>>);
+
+async fn peer_row(pool: &sqlx::SqlitePool, id: &str) -> Option<PeerRow> {
+    sqlx::query_as(r#"SELECT guid, uuid, pk, "user" FROM peer WHERE id = ?"#)
+        .bind(id)
+        .fetch_optional(pool)
+        .await
+        .unwrap()
+}
+
+async fn hbbs_database(server: &Server) -> sqlx::SqlitePool {
+    sqlx::sqlite::SqlitePoolOptions::new()
+        .max_connections(1)
+        .connect(&format!("sqlite://{}/db_v2.sqlite3", server.dir.display()))
+        .await
+        .expect("the database of hbbs")
+}
+
+/// Before the fix the server refused the request for its missing pk, and the client showed "Invalid format".
+#[hbb_common::tokio::test(crate = "hbb_common::tokio")]
+async fn a_device_changes_its_id_and_keeps_its_record() {
+    use register_pk_response::Result::*;
+    let _lock = ONE_SERVER_AT_A_TIME
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let mut server = Server::start(&[], &[]);
+    let pool = hbbs_database(&server).await;
+    assert_eq!(
+        register_pk_over_udp(registration("111111111", "uuid-a", "pk-a")),
+        OK
+    );
+    sqlx::query(r#"UPDATE peer SET "user" = (SELECT guid FROM "user" WHERE name = 'admin') WHERE id = '111111111'"#)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let before = peer_row(&pool, "111111111").await.expect("registered");
+    assert!(before.3.is_some(), "the device has an owner");
+
+    assert_eq!(
+        register_pk_over_tcp(id_change("111111111", "office-pc", "uuid-a")).await,
+        OK
+    );
+    assert_eq!(peer_row(&pool, "office-pc").await, Some(before.clone()));
+    assert_eq!(peer_row(&pool, "111111111").await, None);
+    // in memory too: the old id is unknown, the new one belongs to the device
+    assert_eq!(
+        register_pk_over_tcp(id_change("111111111", "other-pc", "uuid-a")).await,
+        UUID_MISMATCH
+    );
+    assert_eq!(
+        register_pk_over_udp(registration("office-pc", "uuid-b", "pk-b")),
+        UUID_MISMATCH
+    );
+    assert_eq!(
+        register_pk_over_udp(registration("office-pc", "uuid-a", "pk-a")),
+        OK
+    );
+
+    // the peers are read from the database again
+    server.restart(&[]);
+    assert_eq!(
+        register_pk_over_tcp(id_change("office-pc", "home-pc", "uuid-a")).await,
+        OK
+    );
+    assert_eq!(peer_row(&pool, "home-pc").await, Some(before));
+    assert_eq!(peer_row(&pool, "office-pc").await, None);
+}
+
+#[hbb_common::tokio::test(crate = "hbb_common::tokio")]
+async fn an_id_change_is_refused_without_changing_anything() {
+    use register_pk_response::Result::*;
+    let _lock = ONE_SERVER_AT_A_TIME
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let server = Server::start(&[], &[]);
+    let pool = hbbs_database(&server).await;
+    for (id, uuid, pk) in [
+        ("111111111", "uuid-a", "pk-a"),
+        ("222222222", "uuid-b", "pk-b"),
+        ("333333333", "uuid-c", "pk-c"),
+    ] {
+        assert_eq!(register_pk_over_udp(registration(id, uuid, pk)), OK);
+    }
+    for (old_id, id, uuid, expected) in [
+        ("111111111", "office-pc", "uuid-b", UUID_MISMATCH),
+        ("999999999", "office-pc", "uuid-a", UUID_MISMATCH),
+        ("111111111", "222222222", "uuid-a", INVALID_ID_FORMAT),
+        ("111111111", "short", "uuid-a", INVALID_ID_FORMAT),
+        ("111111111", "office pc", "uuid-a", INVALID_ID_FORMAT),
+        (
+            "111111111",
+            "seventeen-letters",
+            "uuid-a",
+            INVALID_ID_FORMAT,
+        ),
+        ("111111111", "office-pc", "", INVALID_ID_FORMAT),
+        ("222222222", "office-pc", "uuid-b", OK),
+        ("111111111", "office-pc", "uuid-a", ID_EXISTS),
+    ] {
+        assert_eq!(
+            register_pk_over_tcp(id_change(old_id, id, uuid)).await,
+            expected,
+            "{old_id} -> {id} with {uuid:?}"
+        );
+    }
+    assert!(peer_row(&pool, "111111111").await.is_some());
+
+    // the registration was the first request of this device within 6 s, two more are allowed
+    for (id, expected) in [
+        ("laptop-1", OK),
+        ("laptop-2", OK),
+        ("laptop-3", TOO_FREQUENT),
+    ] {
+        let old_id = match id {
+            "laptop-1" => "333333333",
+            "laptop-2" => "laptop-1",
+            _ => "laptop-2",
+        };
+        assert_eq!(
+            register_pk_over_tcp(id_change(old_id, id, "uuid-c")).await,
+            expected,
+            "{old_id} -> {id}"
+        );
+    }
+    assert!(peer_row(&pool, "laptop-2").await.is_some());
+
+    // as before: a registration needs a pk, and old_id means nothing over UDP
+    assert_eq!(
+        register_pk_over_tcp(registration("office-tv", "uuid-d", "")).await,
+        INVALID_ID_FORMAT
+    );
+    assert_eq!(
+        register_pk_over_tcp(registration("office-tv", "uuid-d", "pk-d")).await,
+        OK
+    );
+    assert_eq!(
+        register_pk_over_udp(id_change("office-tv", "living-room", "uuid-d")),
+        INVALID_ID_FORMAT
+    );
+    assert!(peer_row(&pool, "office-tv").await.is_some());
+}
+
+/// There is no pk in the request, so the uuid is only accepted from the address the device registered from.
+#[hbb_common::tokio::test(crate = "hbb_common::tokio")]
+async fn an_id_change_is_refused_from_another_address() {
+    use register_pk_response::Result::*;
+    let _lock = ONE_SERVER_AT_A_TIME
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    // the header is only read from a trusted proxy
+    let mut server = Server::start(&[], &[("TRUSTED_PROXIES", "127.0.0.1")]);
+    let pool = hbbs_database(&server).await;
+    assert_eq!(
+        register_pk_over_udp(registration("111111111", "uuid-a", "pk-a")),
+        OK
+    );
+    let before = peer_row(&pool, "111111111").await.expect("registered");
+    for other_ip in ["203.0.113.7", "2001:db8::7"] {
+        assert_eq!(
+            register_pk_over_ws(id_change("111111111", "office-pc", "uuid-a"), other_ip),
+            UUID_MISMATCH,
+            "from {other_ip}"
+        );
+    }
+    assert_eq!(peer_row(&pool, "111111111").await, Some(before.clone()));
+    assert_eq!(peer_row(&pool, "office-pc").await, None);
+
+    // the same address in both notations: the UDP listener stored ::ffff:127.0.0.1
+    let stored: String =
+        sqlx::query_scalar("SELECT json_extract(info, '$.ip') FROM peer WHERE id = '111111111'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(stored, "::ffff:127.0.0.1");
+    assert_eq!(
+        register_pk_over_ws(id_change("111111111", "office-pc", "uuid-a"), "127.0.0.1"),
+        OK
+    );
+    assert_eq!(peer_row(&pool, "office-pc").await, Some(before.clone()));
+
+    // a device without a stored address has to register first
+    sqlx::query("UPDATE peer SET info = '{}' WHERE id = 'office-pc'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    server.restart(&[]);
+    assert_eq!(
+        register_pk_over_tcp(id_change("office-pc", "home-pc", "uuid-a")).await,
+        UUID_MISMATCH
+    );
+    assert_eq!(
+        register_pk_over_udp(registration("office-pc", "uuid-a", "pk-a")),
+        OK
+    );
+    assert_eq!(
+        register_pk_over_tcp(id_change("office-pc", "home-pc", "uuid-a")).await,
+        OK
+    );
+    assert_eq!(peer_row(&pool, "home-pc").await, Some(before));
+}
+
+// ---- devices that registered over WebSocket ("Use WebSocket" in the client) ----
+
+/// `ws_connect` names its client as a proxy does, which is only read from a trusted one.
+const BEHIND_A_PROXY: &[(&str, &str)] = &[("TRUSTED_PROXIES", "127.0.0.1")];
+
+type WsConn = tungstenite::WebSocket<tungstenite::stream::MaybeTlsStream<TcpStream>>;
+
+/// A WebSocket to hbbs, as the reverse proxy opens it for a client at `ip`.
+fn ws_connect(ip: &str) -> WsConn {
+    use tungstenite::client::IntoClientRequest;
+    let mut request = "ws://127.0.0.1:21118/".into_client_request().unwrap();
+    request
+        .headers_mut()
+        .insert("X-Real-IP", ip.parse().unwrap());
+    let (ws, _) = tungstenite::connect(request).unwrap();
+    ws
+}
+
+fn ws_send(ws: &mut WsConn, msg: &RendezvousMessage) {
+    let bytes = msg.write_to_bytes().unwrap();
+    ws.send(tungstenite::Message::Binary(bytes)).unwrap();
+}
+
+/// The next message within `secs`, answering the heartbeats as the client does. None: closed or nothing.
+fn ws_next(ws: &mut WsConn, secs: u64) -> Option<rendezvous_message::Union> {
+    let end = Instant::now() + Duration::from_secs(secs);
+    loop {
+        let left = end.checked_duration_since(Instant::now())?;
+        if let tungstenite::stream::MaybeTlsStream::Plain(s) = ws.get_mut() {
+            s.set_read_timeout(Some(left.max(Duration::from_millis(1))))
+                .unwrap();
+        }
+        match ws.read() {
+            Ok(tungstenite::Message::Binary(b)) if b.is_empty() => {
+                ws.send(tungstenite::Message::Binary(b)).unwrap();
+            }
+            Ok(tungstenite::Message::Binary(b)) => {
+                return RendezvousMessage::parse_from_bytes(&b).unwrap().union;
+            }
+            _ => return None,
+        }
+    }
+}
+
+fn is_closed(ws: &mut WsConn, secs: u64) -> bool {
+    let start = Instant::now();
+    ws_next(ws, secs).is_none() && start.elapsed() < Duration::from_secs(secs)
+}
+
+fn register_pk_msg(id: &str, uuid: &str, pk: &str) -> RendezvousMessage {
+    let mut msg = RendezvousMessage::new();
+    msg.set_register_pk(RegisterPk {
+        id: id.into(),
+        uuid: uuid.to_owned().into(),
+        pk: pk.to_owned().into(),
+        ..Default::default()
+    });
+    msg
+}
+
+/// What `start_tcp` of the client sends: a RegisterPk per connection, never a RegisterPeer.
+fn ws_register(ip: &str, id: &str, uuid: &str) -> (WsConn, register_pk_response::Result) {
+    let mut ws = ws_connect(ip);
+    ws_send(&mut ws, &register_pk_msg(id, uuid, &format!("pk-{uuid}")));
+    match ws_next(&mut ws, 5) {
+        Some(rendezvous_message::Union::RegisterPkResponse(r)) => {
+            let result = r.result.enum_value().unwrap();
+            (ws, result)
+        }
+        other => panic!("expected a RegisterPkResponse, got {other:?}"),
+    }
+}
+
+fn udp_ask(socket: &std::net::UdpSocket, msg: &RendezvousMessage) -> rendezvous_message::Union {
+    socket
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .unwrap();
+    socket
+        .send_to(
+            &msg.write_to_bytes().unwrap(),
+            ("127.0.0.1", RENDEZVOUS_PORT),
+        )
+        .unwrap();
+    udp_next(socket)
+}
+
+fn udp_next(socket: &std::net::UdpSocket) -> rendezvous_message::Union {
+    let mut buf = [0u8; 1500];
+    let n = socket.recv(&mut buf).expect("nothing over UDP");
+    RendezvousMessage::parse_from_bytes(&buf[..n])
+        .unwrap()
+        .union
+        .unwrap()
+}
+
+fn register_peer_msg(id: &str) -> RendezvousMessage {
+    let mut msg = RendezvousMessage::new();
+    msg.set_register_peer(RegisterPeer {
+        id: id.into(),
+        ..Default::default()
+    });
+    msg
+}
+
+fn punch_hole_msg(id: &str, key: &str) -> RendezvousMessage {
+    let mut msg = RendezvousMessage::new();
+    msg.set_punch_hole_request(PunchHoleRequest {
+        id: id.into(),
+        licence_key: key.into(),
+        ..Default::default()
+    });
+    msg
+}
+
+/// What the client answers to a PunchHole when it uses WebSocket, on a connection of its own.
+fn relay_response(id: &str, uuid: &str, to: &PunchHole) -> RendezvousMessage {
+    let mut rr = RelayResponse {
+        socket_addr: to.socket_addr.clone(),
+        uuid: uuid.into(),
+        relay_server: "relay.example.org".into(),
+        version: "1.5.5".into(),
+        ..Default::default()
+    };
+    rr.set_id(id.into());
+    let mut msg = RendezvousMessage::new();
+    msg.set_relay_response(rr);
+    msg
+}
+
+fn expect_punch_hole(got: Option<rendezvous_message::Union>) -> PunchHole {
+    match got {
+        Some(rendezvous_message::Union::PunchHole(ph)) => ph,
+        other => panic!("expected a PunchHole, got {other:?}"),
+    }
+}
+
+/// Asks on the WebSocket port, as a client with "Use WebSocket" does for its list of devices.
+fn online(ids: &[&str]) -> Vec<bool> {
+    let mut msg = RendezvousMessage::new();
+    msg.set_online_request(OnlineRequest {
+        id: "asking".into(),
+        peers: ids.iter().map(|id| id.to_string()).collect(),
+        ..Default::default()
+    });
+    let mut ws = ws_connect("198.51.100.200");
+    ws_send(&mut ws, &msg);
+    match ws_next(&mut ws, 5) {
+        Some(rendezvous_message::Union::OnlineResponse(r)) => (0..ids.len())
+            .map(|i| r.states[i / 8] & (1 << (7 - i % 8)) != 0)
+            .collect(),
+        other => panic!("expected an OnlineResponse, got {other:?}"),
+    }
+}
+
+/// A device that uses WebSocket could register but was never reached: hbbs wrote to it over UDP.
+#[hbb_common::tokio::test(crate = "hbb_common::tokio")]
+async fn a_device_on_websocket_is_reached_from_tcp_and_websocket() {
+    let _lock = ONE_SERVER_AT_A_TIME
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let server = Server::start(&[], BEHIND_A_PROXY);
+    let key = server.public_key();
+    let (mut device, result) = ws_register("203.0.113.7", "111111111", "uuid-a");
+    assert_eq!(result, register_pk_response::Result::OK);
+    assert_eq!(online(&["111111111", "222222222"]), [true, false]);
+
+    // from TCP
+    let mut controller = connect_and_exchange_keys(&key).await.unwrap();
+    controller
+        .send(&punch_hole_msg("111111111", &key))
+        .await
+        .unwrap();
+    let ph = expect_punch_hole(ws_next(&mut device, 5));
+    let mut answer = ws_connect("203.0.113.7");
+    ws_send(&mut answer, &relay_response("111111111", "session-1", &ph));
+    let got = controller
+        .next_timeout(5_000)
+        .await
+        .expect("no answer")
+        .unwrap();
+    match RendezvousMessage::parse_from_bytes(&got).unwrap().union {
+        Some(rendezvous_message::Union::RelayResponse(rr)) => assert_eq!(rr.uuid, "session-1"),
+        other => panic!("expected a RelayResponse, got {other:?}"),
+    }
+
+    // two controllers on WebSocket behind one address, at the same time: each gets its own answer
+    let mut first = ws_connect("198.51.100.9");
+    let mut second = ws_connect("198.51.100.9");
+    ws_send(&mut first, &punch_hole_msg("111111111", &key));
+    let for_first = expect_punch_hole(ws_next(&mut device, 5));
+    ws_send(&mut second, &punch_hole_msg("111111111", &key));
+    let for_second = expect_punch_hole(ws_next(&mut device, 5));
+    for (ph, session) in [(&for_first, "session-2"), (&for_second, "session-3")] {
+        let mut answer = ws_connect("203.0.113.7");
+        ws_send(&mut answer, &relay_response("111111111", session, ph));
+    }
+    for (controller, session) in [(&mut first, "session-2"), (&mut second, "session-3")] {
+        match ws_next(controller, 5) {
+            Some(rendezvous_message::Union::RelayResponse(rr)) => assert_eq!(rr.uuid, session),
+            other => panic!("expected a RelayResponse, got {other:?}"),
+        }
+    }
+
+    // the other message a controller has forwarded to a device
+    let mut msg = RendezvousMessage::new();
+    msg.set_request_relay(RequestRelay {
+        id: "111111111".into(),
+        uuid: "session-4".into(),
+        ..Default::default()
+    });
+    ws_send(&mut ws_connect("198.51.100.9"), &msg);
+    match ws_next(&mut device, 5) {
+        Some(rendezvous_message::Union::RequestRelay(rf)) => assert_eq!(rf.uuid, "session-4"),
+        other => panic!("expected a RequestRelay, got {other:?}"),
+    }
+
+    // a wrong key is refused before the device hears of it
+    let mut stranger = ws_connect("198.51.100.10");
+    ws_send(&mut stranger, &punch_hole_msg("111111111", "wrong"));
+    match ws_next(&mut stranger, 5) {
+        Some(rendezvous_message::Union::PunchHoleResponse(r)) => assert_eq!(
+            r.failure.enum_value().unwrap(),
+            punch_hole_response::Failure::LICENSE_MISMATCH
+        ),
+        other => panic!("expected a PunchHoleResponse, got {other:?}"),
+    }
+    assert!(ws_next(&mut device, 1).is_none());
+
+    drop(device);
+    std::thread::sleep(Duration::from_millis(500));
+    assert_eq!(online(&["111111111"]), [false]);
+}
+
+/// The same with "Disable UDP" in the client: the connection is encrypted.
+#[hbb_common::tokio::test(crate = "hbb_common::tokio")]
+async fn a_device_on_tcp_is_reached() {
+    let _lock = ONE_SERVER_AT_A_TIME
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let server = Server::start(&[], BEHIND_A_PROXY);
+    let key = server.public_key();
+    let mut device = connect_and_exchange_keys(&key).await.unwrap();
+    device
+        .send(&register_pk_msg("111111111", "uuid-a", "pk-a"))
+        .await
+        .unwrap();
+    device
+        .next_timeout(5_000)
+        .await
+        .expect("no answer")
+        .unwrap();
+    let mut controller = ws_connect("198.51.100.9");
+    ws_send(&mut controller, &punch_hole_msg("111111111", &key));
+    let got = device
+        .next_timeout(5_000)
+        .await
+        .expect("no PunchHole")
+        .unwrap();
+    expect_punch_hole(RendezvousMessage::parse_from_bytes(&got).unwrap().union);
+    // the heartbeat is an empty frame outside the encryption
+    let got = device
+        .next_timeout(20_000)
+        .await
+        .expect("no heartbeat")
+        .unwrap();
+    assert!(got.is_empty());
+}
+
+#[test]
+fn a_device_moves_between_connections_and_udp() {
+    use register_pk_response::Result::{OK, UUID_MISMATCH};
+    let _lock = ONE_SERVER_AT_A_TIME
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let server = Server::start(&[], BEHIND_A_PROXY);
+    let key = server.public_key();
+    let id = "111111111";
+    let (mut old, result) = ws_register("127.0.0.1", id, "uuid-a");
+    assert_eq!(result, OK);
+
+    // only who has the uuid takes the place of a connection
+    assert_eq!(ws_register("127.0.0.1", id, "uuid-b").1, UUID_MISMATCH);
+    let mut controller = ws_connect("198.51.100.9");
+    ws_send(&mut controller, &punch_hole_msg(id, &key));
+    expect_punch_hole(ws_next(&mut old, 5));
+
+    // the device connects again: the old connection is closed, and its end does not take the new one down
+    let (mut new, result) = ws_register("127.0.0.1", id, "uuid-a");
+    assert_eq!(result, OK);
+    assert!(is_closed(&mut old, 5));
+    assert_eq!(online(&[id]), [true]);
+    let mut controller = ws_connect("198.51.100.9");
+    ws_send(&mut controller, &punch_hole_msg(id, &key));
+    expect_punch_hole(ws_next(&mut new, 5));
+
+    // to UDP: a RegisterPeer is asked for the key and changes nothing by itself
+    let udp = std::net::UdpSocket::bind(("127.0.0.1", 0)).unwrap();
+    match udp_ask(&udp, &register_peer_msg(id)) {
+        rendezvous_message::Union::RegisterPeerResponse(r) => assert!(r.request_pk),
+        other => panic!("expected a RegisterPeerResponse, got {other:?}"),
+    }
+    let mut controller = ws_connect("198.51.100.9");
+    ws_send(&mut controller, &punch_hole_msg(id, &key));
+    expect_punch_hole(ws_next(&mut new, 5));
+
+    std::thread::sleep(Duration::from_secs(7)); // the limit of registrations of a device
+    let answer = udp_ask(&udp, &register_pk_msg(id, "uuid-a", "pk-uuid-a"));
+    assert!(matches!(
+        answer,
+        rendezvous_message::Union::RegisterPkResponse(ref r) if r.result.enum_value() == Ok(OK)
+    ));
+    assert!(is_closed(&mut new, 5));
+    match udp_ask(&udp, &register_peer_msg(id)) {
+        rendezvous_message::Union::RegisterPeerResponse(r) => assert!(!r.request_pk),
+        other => panic!("expected a RegisterPeerResponse, got {other:?}"),
+    }
+    let mut controller = ws_connect("198.51.100.9");
+    ws_send(&mut controller, &punch_hole_msg(id, &key));
+    expect_punch_hole(Some(udp_next(&udp)));
+
+    // and back
+    let (mut ws, result) = ws_register("127.0.0.1", id, "uuid-a");
+    assert_eq!(result, OK);
+    let mut controller = ws_connect("198.51.100.9");
+    ws_send(&mut controller, &punch_hole_msg(id, &key));
+    expect_punch_hole(ws_next(&mut ws, 5));
+}
+
+/// Takes 50 s: the server closes a connection after 30 s without a message.
+#[test]
+fn a_device_on_websocket_stays_online_as_long_as_it_answers_the_heartbeats() {
+    let _lock = ONE_SERVER_AT_A_TIME
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let server = Server::start(&[], BEHIND_A_PROXY);
+    let key = server.public_key();
+    let (mut answering, _) = ws_register("203.0.113.7", "111111111", "uuid-a");
+    let (_silent, _) = ws_register("203.0.113.7", "222222222", "uuid-b");
+    assert_eq!(online(&["111111111", "222222222"]), [true, true]);
+    assert!(ws_next(&mut answering, 50).is_none());
+    assert_eq!(online(&["111111111", "222222222"]), [true, false]);
+    let mut controller = ws_connect("198.51.100.9");
+    ws_send(&mut controller, &punch_hole_msg("111111111", &key));
+    expect_punch_hole(ws_next(&mut answering, 5));
+}
+
+/// The client asks for its new id on a connection of its own, which it closes at once.
+#[hbb_common::tokio::test(crate = "hbb_common::tokio")]
+async fn an_id_change_leaves_the_connection_of_the_device_alone() {
+    use register_pk_response::Result::OK;
+    let _lock = ONE_SERVER_AT_A_TIME
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let server = Server::start(&[], BEHIND_A_PROXY);
+    let key = server.public_key();
+    let (mut device, result) = ws_register("127.0.0.1", "111111111", "uuid-a");
+    assert_eq!(result, OK);
+    assert_eq!(
+        register_pk_over_tcp(id_change("111111111", "office-pc", "uuid-a")).await,
+        OK
+    );
+    assert_eq!(online(&["111111111", "office-pc"]), [false, true]);
+    let mut controller = ws_connect("198.51.100.9");
+    ws_send(&mut controller, &punch_hole_msg("office-pc", &key));
+    expect_punch_hole(ws_next(&mut device, 5));
+}
+
+// ---- the approval of relay sessions (--relay-approval) ----
+
+/// hbbr with the key pair of a running hbbs.
+struct Relay {
+    child: Child,
+    host: String,
+    port: u16,
+}
+
+impl Relay {
+    /// A free port whose second next one, for the WebSockets, is free too.
+    fn free_port() -> u16 {
+        loop {
+            let first = TcpListener::bind(("0.0.0.0", 0)).unwrap();
+            let port = first.local_addr().unwrap().port();
+            if port < 65_000 && TcpListener::bind(("0.0.0.0", port + 2)).is_ok() {
+                return port;
+            }
+        }
+    }
+
+    fn start(server: &Server, host: &str, port: u16, args: &[&str]) -> Relay {
+        let child = Command::new(env!("CARGO_BIN_EXE_hbbr"))
+            .arg(format!("--port={port}"))
+            .args(["-k", "_"])
+            .args(args)
+            .current_dir(&server.dir)
+            .env_remove("RELAY_APPROVAL")
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        let start = Instant::now();
+        while TcpStream::connect(("127.0.0.1", port + 2)).is_err() {
+            assert!(start.elapsed() < STARTUP_TIMEOUT, "hbbr did not start");
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        Relay {
+            child,
+            host: host.to_owned(),
+            port,
+        }
+    }
+
+    /// Connects like a client and asks for the session `uuid`. Over TCP, hbbr takes 127.0.0.1 for its administrator.
+    async fn join(&self, key: &str, uuid: &str) -> RelayClient {
+        let mut client = if self.host == "127.0.0.1" {
+            let url = format!("ws://127.0.0.1:{}", self.port + 2);
+            RelayClient::Ws(tokio_tungstenite::connect_async(url).await.unwrap().0)
+        } else {
+            RelayClient::Tcp(
+                hbb_common::tcp::FramedStream::new(
+                    format!("{}:{}", self.host, self.port),
+                    None,
+                    5_000,
+                )
+                .await
+                .unwrap(),
+            )
+        };
+        let mut msg = RendezvousMessage::new();
+        msg.set_request_relay(RequestRelay {
+            licence_key: key.to_owned(),
+            uuid: uuid.to_owned(),
+            ..Default::default()
+        });
+        client.send(msg.write_to_bytes().unwrap()).await;
+        client
+    }
+}
+
+impl Drop for Relay {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+enum RelayClient {
+    Tcp(hbb_common::tcp::FramedStream),
+    Ws(
+        tokio_tungstenite::WebSocketStream<
+            tokio_tungstenite::MaybeTlsStream<hbb_common::tokio::net::TcpStream>,
+        >,
+    ),
+}
+
+impl RelayClient {
+    async fn send(&mut self, bytes: Vec<u8>) {
+        use hbb_common::futures_util::SinkExt;
+        // an error is a refusal, which `reaches` finds
+        match self {
+            RelayClient::Tcp(s) => drop(s.send_bytes(bytes.into()).await),
+            RelayClient::Ws(s) => drop(s.send(tungstenite::Message::Binary(bytes)).await),
+        }
+    }
+
+    async fn next(&mut self) -> Option<Vec<u8>> {
+        use hbb_common::futures_util::StreamExt;
+        match self {
+            RelayClient::Tcp(s) => Some(s.next().await?.ok()?.to_vec()),
+            RelayClient::Ws(s) => match s.next().await?.ok()? {
+                tungstenite::Message::Binary(bytes) => Some(bytes),
+                _ => None,
+            },
+        }
+    }
+
+    /// Whether what this client sends arrives at the other one.
+    async fn reaches(&mut self, other: &mut RelayClient) -> bool {
+        // the relay may still be waiting for the approval, longer than the 5 s it takes to give up
+        hbb_common::tokio::time::sleep(Duration::from_millis(300)).await;
+        self.send(b"hello".to_vec()).await;
+        matches!(timeout(7_000, other.next()).await, Ok(Some(bytes)) if bytes == b"hello")
+    }
+}
+
+const RELAY_DEVICE: &str = "123456789";
+
+/// A device registered over UDP, the way the official client does.
+async fn register_relay_device() -> hbb_common::udp::FramedSocket {
+    let mut socket = hbb_common::udp::FramedSocket::new("127.0.0.1:0")
+        .await
+        .unwrap();
+    let hbbs = format!("127.0.0.1:{RENDEZVOUS_PORT}");
+    let mut msg = RendezvousMessage::new();
+    msg.set_register_pk(RegisterPk {
+        id: RELAY_DEVICE.into(),
+        uuid: b"uuid"[..].into(),
+        pk: b"pk"[..].into(),
+        ..Default::default()
+    });
+    socket.send(&msg, hbbs.clone()).await.unwrap();
+    relay_device_message(&mut socket).await;
+    let mut msg = RendezvousMessage::new();
+    msg.set_register_peer(RegisterPeer {
+        id: RELAY_DEVICE.into(),
+        ..Default::default()
+    });
+    socket.send(&msg, hbbs).await.unwrap();
+    relay_device_message(&mut socket).await;
+    socket
+}
+
+async fn relay_device_message(
+    socket: &mut hbb_common::udp::FramedSocket,
+) -> rendezvous_message::Union {
+    let (bytes, _) = timeout(5_000, socket.next())
+        .await
+        .expect("nothing arrived at the device")
+        .unwrap()
+        .unwrap();
+    RendezvousMessage::parse_from_bytes(&bytes)
+        .unwrap()
+        .union
+        .unwrap()
+}
+
+/// The controller asks for the device on the relay: the session uuid is its own. Returns what the device received.
+async fn ask_for_session(
+    key: &str,
+    device: &mut hbb_common::udp::FramedSocket,
+    uuid: &str,
+) -> (Stream, RequestRelay) {
+    let mut conn = connect_and_exchange_keys(key).await.unwrap();
+    let mut msg = RendezvousMessage::new();
+    msg.set_request_relay(RequestRelay {
+        id: RELAY_DEVICE.into(),
+        uuid: uuid.into(),
+        ..Default::default()
+    });
+    conn.send(&msg).await.unwrap();
+    match relay_device_message(device).await {
+        rendezvous_message::Union::RequestRelay(rf) => (conn, rf),
+        other => panic!("expected a RequestRelay, got {other:?}"),
+    }
+}
+
+/// The device answers a punch hole request with a relay session of its own.
+async fn answer_with_relay(key: &str, controller: Bytes, uuid: &str) {
+    let mut conn = connect_and_exchange_keys(key).await.unwrap();
+    let mut rr = RelayResponse {
+        socket_addr: controller,
+        uuid: uuid.into(),
+        ..Default::default()
+    };
+    rr.set_id(RELAY_DEVICE.into());
+    let mut msg = RendezvousMessage::new();
+    msg.set_relay_response(rr);
+    conn.send(&msg).await.unwrap();
+    // read by hbbs before the connection is closed
+    hbb_common::tokio::time::sleep(Duration::from_millis(300)).await;
+}
+
+/// Both ends of a session, on a relay reached at `host`. hbbs runs with --relay-approval.
+async fn only_forwarded_sessions_are_relayed(host: &str) {
+    let port = Relay::free_port();
+    let relay_arg = format!("--relay-servers={host}:{port}");
+    let server = Server::start(&["-k", "_", "--relay-approval", &relay_arg], &[]);
+    let relay = Relay::start(&server, host, port, &["--relay-approval"]);
+    let key = server.public_key();
+    let mut device = register_relay_device().await;
+
+    // a session that hbbs knows nothing about
+    let (mut a, mut b) = (
+        relay.join(&key, "made-up").await,
+        relay.join(&key, "made-up").await,
+    );
+    assert!(!a.reaches(&mut b).await, "a made-up session was relayed");
+
+    // the controller chooses the session; nobody can use it a second time
+    let (_conn, rf) = ask_for_session(&key, &mut device, "from-the-controller").await;
+    let mut b = relay.join(&key, &rf.uuid).await;
+    let mut a = relay.join(&key, "from-the-controller").await;
+    assert!(a.reaches(&mut b).await, "a forwarded session was refused");
+    assert!(b.reaches(&mut a).await);
+    let mut c = relay.join(&key, "from-the-controller").await;
+    let mut d = relay.join(&key, "from-the-controller").await;
+    assert!(!c.reaches(&mut d).await, "a session was joined twice");
+
+    // the clients arrive before the approval, both at once
+    let (mut a, mut b) = (
+        relay.join(&key, "early").await,
+        relay.join(&key, "early").await,
+    );
+    hbb_common::tokio::time::sleep(Duration::from_millis(500)).await;
+    let _conn = ask_for_session(&key, &mut device, "early").await;
+    assert!(a.reaches(&mut b).await, "an early client was refused");
+
+    // the device chooses the session, in its answer to a punch hole request
+    let mut conn = connect_and_exchange_keys(&key).await.unwrap();
+    let mut msg = RendezvousMessage::new();
+    msg.set_punch_hole_request(PunchHoleRequest {
+        id: RELAY_DEVICE.into(),
+        licence_key: key.clone(),
+        ..Default::default()
+    });
+    conn.send(&msg).await.unwrap();
+    let controller = match relay_device_message(&mut device).await {
+        rendezvous_message::Union::PunchHole(ph) => ph.socket_addr,
+        rendezvous_message::Union::FetchLocalAddr(fla) => fla.socket_addr,
+        other => panic!("expected a punch hole request, got {other:?}"),
+    };
+    answer_with_relay(&key, controller.clone(), "from-the-device").await;
+    let answer = conn.next_timeout(5_000).await.unwrap().unwrap();
+    let uuid = match RendezvousMessage::parse_from_bytes(&answer).unwrap().union {
+        Some(rendezvous_message::Union::RelayResponse(rr)) => rr.uuid,
+        other => panic!("expected a RelayResponse, got {other:?}"),
+    };
+    let (mut a, mut b) = (relay.join(&key, &uuid).await, relay.join(&key, &uuid).await);
+    assert!(
+        a.reaches(&mut b).await,
+        "the session of a device was refused"
+    );
+
+    // an answer that no request asked for: the one above is used up
+    answer_with_relay(&key, controller, "unasked").await;
+    let (mut a, mut b) = (
+        relay.join(&key, "unasked").await,
+        relay.join(&key, "unasked").await,
+    );
+    assert!(!a.reaches(&mut b).await, "an unasked session was relayed");
+}
+
+#[hbb_common::tokio::test(crate = "hbb_common::tokio")]
+async fn relay_approval_on_the_same_machine() {
+    let _lock = ONE_SERVER_AT_A_TIME
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    // the approvals arrive on the administration channel of hbbr, the clients on its WebSocket port
+    only_forwarded_sessions_are_relayed("127.0.0.1").await;
+}
+
+#[hbb_common::tokio::test(crate = "hbb_common::tokio")]
+async fn relay_approval_over_the_network() {
+    let _lock = ONE_SERVER_AT_A_TIME
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    // the approvals and the TCP clients arrive as on a relay of another machine
+    match local_ip_address::local_ip() {
+        Ok(ip) if ip.is_ipv4() && !ip.is_loopback() => {
+            only_forwarded_sessions_are_relayed(&ip.to_string()).await
+        }
+        _ => println!("no network address on this machine: not tested"),
+    }
+}
+
+#[hbb_common::tokio::test(crate = "hbb_common::tokio")]
+async fn without_relay_approval_any_session_is_relayed() {
+    let _lock = ONE_SERVER_AT_A_TIME
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let server = Server::start(&["-k", "_"], &[]);
+    let relay = Relay::start(&server, "127.0.0.1", Relay::free_port(), &[]);
+    let key = server.public_key();
+    let (mut a, mut b) = (relay.join(&key, "any").await, relay.join(&key, "any").await);
+    assert!(a.reaches(&mut b).await);
+}
+
+#[test]
+fn relay_approval_needs_the_key_pair() {
+    let dir = std::env::temp_dir().join(format!("approval-e2e-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    // hbbr without a key, and hbbs with a public key whose private half it does not have
+    for (binary, args) in [
+        (env!("CARGO_BIN_EXE_hbbr"), vec!["--port=0"]),
+        (
+            env!("CARGO_BIN_EXE_hbbs"),
+            vec!["-k", "OeVuKk5nlHiXp+APNn0Y3pC1Iwpwn44JGqrQCsWqmBw="],
+        ),
+    ] {
+        let out = Command::new(binary)
+            .args(args)
+            .arg("--relay-approval")
+            .current_dir(&dir)
+            .env_remove("KEY")
+            .env_remove("DB_URL")
+            .output()
+            .unwrap();
+        let error = String::from_utf8_lossy(&out.stderr);
+        assert!(!out.status.success());
+        assert!(error.contains("RELAY_APPROVAL needs"), "{error}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// With both options, a session is only relayed for somebody who is logged in: `hbbs` must not approve a relay request
+/// that it refuses to pass on.
+#[hbb_common::tokio::test(crate = "hbb_common::tokio")]
+async fn relay_approval_needs_a_login_with_logged_in_only() {
+    let _lock = ONE_SERVER_AT_A_TIME
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let port = Relay::free_port();
+    let relay_arg = format!("--relay-servers=127.0.0.1:{port}");
+    let args = [
+        "-k",
+        "_",
+        "--relay-approval",
+        "--logged-in-only",
+        &relay_arg,
+    ];
+    let server = Server::start(&args, &[]);
+    let relay = Relay::start(&server, "127.0.0.1", port, &["--relay-approval"]);
+    let key = server.public_key();
+    let _device = register_relay_device().await;
+    let token = login(&server, "admin", "Hello,world!", "ADMIN");
+    // `request_relay` always asks for this session. The refused requests come first: an approval would stay valid.
+    for (token, relayed) in [("", false), ("abc", false), (&token, true)] {
+        let _conn = request_relay(&key, token).await;
+        let mut a = relay.join(&key, "relay-uuid").await;
+        let mut b = relay.join(&key, "relay-uuid").await;
+        assert_eq!(a.reaches(&mut b).await, relayed, "token {token:?}");
+    }
+}
+
 // ---- WebRTC signalling between two clients ----
 
 const WEBRTC_KEY: &str = "sha-256 AB:CD:EF";
@@ -1452,7 +3264,7 @@ impl UdpDevice {
     }
 }
 
-async fn next_message(conn: &mut Stream, ms: u64) -> Option<rendezvous_message::Union> {
+async fn next_within(conn: &mut Stream, ms: u64) -> Option<rendezvous_message::Union> {
     let bytes = conn.next_timeout(ms).await?.unwrap();
     RendezvousMessage::parse_from_bytes(&bytes).unwrap().union
 }
@@ -1512,7 +3324,7 @@ async fn webrtc_signalling_reaches_both_sides() {
         // the first candidates of the device may come before its answer
         let mut trickle = connect_and_exchange_keys(&key).await.unwrap();
         send_candidate(&mut trickle, &route, WEBRTC_KEY, "device 1").await;
-        let next = next_message(&mut controller, 5_000).await;
+        let next = next_within(&mut controller, 5_000).await;
         assert_eq!(candidate_of(next), "device 1");
 
         let mut reply = connect_and_exchange_keys(&key).await.unwrap();
@@ -1533,7 +3345,7 @@ async fn webrtc_signalling_reaches_both_sides() {
             });
         }
         reply.send(&msg).await.unwrap();
-        let answer = match next_message(&mut controller, 5_000).await {
+        let answer = match next_within(&mut controller, 5_000).await {
             Some(rendezvous_message::Union::PunchHoleResponse(r)) if !relayed => {
                 r.webrtc_sdp_answer
             }
@@ -1544,7 +3356,7 @@ async fn webrtc_signalling_reaches_both_sides() {
 
         // and then both ways
         send_candidate(&mut trickle, &route, WEBRTC_KEY, "device 2").await;
-        let next = next_message(&mut controller, 5_000).await;
+        let next = next_within(&mut controller, 5_000).await;
         assert_eq!(candidate_of(next), "device 2");
         send_candidate(&mut controller, &Bytes::new(), WEBRTC_KEY, "controller").await;
         assert_eq!(candidate_of(device.next(5_000)), "controller");
@@ -1566,7 +3378,7 @@ async fn ice_candidates_are_only_forwarded_within_a_session() {
     send_candidate(&mut stranger, &none, WEBRTC_KEY, "no request").await;
     request_punch_hole(&mut stranger, "wrong key", &webrtc_offer(), false).await;
     assert!(matches!(
-        next_message(&mut stranger, 5_000).await,
+        next_within(&mut stranger, 5_000).await,
         Some(rendezvous_message::Union::PunchHoleResponse(_))
     ));
     send_candidate(&mut stranger, &none, WEBRTC_KEY, "refused").await;
@@ -1597,20 +3409,8 @@ async fn ice_candidates_are_only_forwarded_within_a_session() {
     assert!(device.next(500).is_none());
 }
 
-/// A controller over WebSocket behind a proxy: hbbs knows it by the address of the header, without a port.
-fn request_punch_hole_behind_proxy(
-    key: &str,
-    offer: &str,
-) -> tungstenite::WebSocket<tungstenite::stream::MaybeTlsStream<TcpStream>> {
-    use tungstenite::client::IntoClientRequest;
-    let mut request = "ws://127.0.0.1:21118/".into_client_request().unwrap();
-    request
-        .headers_mut()
-        .insert("X-Real-IP", "192.0.2.1".parse().unwrap());
-    let (mut ws, _) = tungstenite::connect(request).unwrap();
-    if let tungstenite::stream::MaybeTlsStream::Plain(s) = ws.get_mut() {
-        s.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
-    }
+/// A controller over WebSocket, behind a proxy that names it by its address.
+fn request_punch_hole_over_ws(key: &str, offer: &str) -> WsConn {
     let mut msg = RendezvousMessage::new();
     msg.set_punch_hole_request(PunchHoleRequest {
         id: WEBRTC_DEVICE.into(),
@@ -1618,60 +3418,75 @@ fn request_punch_hole_behind_proxy(
         webrtc_sdp_offer: offer.into(),
         ..Default::default()
     });
-    let bytes = msg.write_to_bytes().unwrap();
-    ws.send(tungstenite::Message::Binary(bytes)).unwrap();
+    let mut ws = ws_connect("192.0.2.1");
+    ws_send(&mut ws, &msg);
     ws
 }
 
+/// The offer and the candidates take the connection on which the device registered.
 #[hbb_common::tokio::test(crate = "hbb_common::tokio")]
-async fn a_request_without_an_offer_replaces_a_webrtc_session() {
+async fn webrtc_signalling_reaches_a_device_on_websocket() {
     let _lock = ONE_SERVER_AT_A_TIME
         .lock()
         .unwrap_or_else(|e| e.into_inner());
-    let server = Server::start(&["-k", "_"], &[]);
+    let server = Server::start(&["-k", "_"], BEHIND_A_PROXY);
+    let key = server.public_key();
+    let (mut device, result) = ws_register("203.0.113.7", WEBRTC_DEVICE, "uuid");
+    assert_eq!(result, register_pk_response::Result::OK);
+    let mut controller = connect_and_exchange_keys(&key).await.unwrap();
+    request_punch_hole(&mut controller, &key, &webrtc_offer(), false).await;
+    let ph = expect_punch_hole(ws_next(&mut device, 5));
+    assert_eq!(ph.webrtc_sdp_offer, webrtc_offer());
+    send_candidate(&mut controller, &Bytes::new(), WEBRTC_KEY, "controller").await;
+    assert_eq!(candidate_of(ws_next(&mut device, 5)), "controller");
+    let mut trickle = connect_and_exchange_keys(&key).await.unwrap();
+    send_candidate(&mut trickle, &ph.socket_addr, WEBRTC_KEY, "device").await;
+    let next = next_within(&mut controller, 5_000).await;
+    assert_eq!(candidate_of(next), "device");
+}
+
+#[hbb_common::tokio::test(crate = "hbb_common::tokio")]
+async fn controllers_behind_one_address_keep_their_own_sessions() {
+    let _lock = ONE_SERVER_AT_A_TIME
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let server = Server::start(&["-k", "_"], BEHIND_A_PROXY);
     let key = server.public_key();
     let device = UdpDevice::register();
-    let answer = |ws: &mut tungstenite::WebSocket<_>| match ws.read() {
-        Ok(tungstenite::Message::Binary(bytes)) => {
-            match RendezvousMessage::parse_from_bytes(&bytes).unwrap().union {
-                Some(rendezvous_message::Union::PunchHoleResponse(r)) => r,
-                other => panic!("expected a PunchHoleResponse, got {other:?}"),
-            }
-        }
-        other => panic!("no answer: {other:?}"),
+    let answer = |ws: &mut WsConn| match ws_next(ws, 5) {
+        Some(rendezvous_message::Union::PunchHoleResponse(r)) => r,
+        other => panic!("expected a PunchHoleResponse, got {other:?}"),
     };
-    // the older session was answered or not, and its controller is still connected
-    for answered in [true, false] {
-        let mut older = request_punch_hole_behind_proxy(&key, &webrtc_offer());
-        let route = device.next_punch_hole().socket_addr;
-        let mut reply = connect_and_exchange_keys(&key).await.unwrap();
-        let mut msg = RendezvousMessage::new();
-        msg.set_punch_hole_sent(PunchHoleSent {
-            socket_addr: route,
-            id: WEBRTC_DEVICE.into(),
-            relay_server: "relay".into(),
-            ..Default::default()
-        });
-        if answered {
-            reply.send(&msg).await.unwrap();
-            assert_eq!(answer(&mut older).relay_server, "relay");
-        }
-
-        let mut newer = request_punch_hole_behind_proxy(&key, "");
-        assert_eq!(device.next_punch_hole().webrtc_sdp_offer, "");
-        let mut reply = connect_and_exchange_keys(&key).await.unwrap();
-        reply.send(&msg).await.unwrap();
-        assert_eq!(answer(&mut newer).relay_server, "relay");
-    }
-
-    // a refusal arrives too
-    let _older = request_punch_hole_behind_proxy(&key, &webrtc_offer());
-    device.next_punch_hole();
-    let mut refused = request_punch_hole_behind_proxy("wrong key", "");
+    let mut with_offer = request_punch_hole_over_ws(&key, &webrtc_offer());
+    let first = device.next_punch_hole();
+    assert_eq!(first.webrtc_sdp_offer, webrtc_offer());
+    let mut without_offer = request_punch_hole_over_ws(&key, "");
+    let second = device.next_punch_hole();
+    assert_eq!(second.webrtc_sdp_offer, "");
+    let mut refused = request_punch_hole_over_ws("wrong key", "");
     assert_eq!(
         answer(&mut refused).failure.enum_value(),
         Ok(punch_hole_response::Failure::LICENSE_MISMATCH)
     );
+
+    for (to, relay) in [(&second, "relay 2"), (&first, "relay 1")] {
+        let mut reply = connect_and_exchange_keys(&key).await.unwrap();
+        let mut msg = RendezvousMessage::new();
+        msg.set_punch_hole_sent(PunchHoleSent {
+            socket_addr: to.socket_addr.clone(),
+            id: WEBRTC_DEVICE.into(),
+            relay_server: relay.into(),
+            ..Default::default()
+        });
+        reply.send(&msg).await.unwrap();
+    }
+    assert_eq!(answer(&mut without_offer).relay_server, "relay 2");
+    assert_eq!(answer(&mut with_offer).relay_server, "relay 1");
+
+    // the session goes on after the other request and its answer
+    let mut trickle = connect_and_exchange_keys(&key).await.unwrap();
+    send_candidate(&mut trickle, &first.socket_addr, WEBRTC_KEY, "device").await;
+    assert_eq!(candidate_of(ws_next(&mut with_offer, 5)), "device");
 }
 
 #[hbb_common::tokio::test(crate = "hbb_common::tokio")]

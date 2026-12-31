@@ -36,6 +36,7 @@ export default {
       "mismatch": "Passwort und Bestätigung stimmen nicht überein",
       "addFailed": "Benutzer konnte nicht hinzugefügt werden",
       "updateFailed": "Benutzer konnte nicht aktualisiert werden",
+      "lastAdmin": "Der letzte aktive Administrator kann nicht gelöscht, deaktiviert oder herabgestuft werden. Ernennen Sie zuerst einen anderen Administrator.",
       "activateFailed": "Benutzer {name} konnte nicht aktiviert werden",
       "deactivateFailed": "Benutzer {name} konnte nicht deaktiviert werden",
       "confirmDelete": "Möchten Sie diesen Benutzer wirklich löschen?",
@@ -47,6 +48,8 @@ export default {
       "update": "Gruppe aktualisieren",
       "name": "Gruppenname",
       "confirmDelete": "Möchten Sie diese Gruppe wirklich löschen?",
+      "notEmpty": "Diese Gruppe enthält noch Benutzer: Verschieben Sie die Benutzer in eine andere Gruppe, bevor Sie die Gruppe löschen.",
+      "deleteFailed": "Gruppe konnte nicht gelöscht werden.",
       "canConnectTo": "Darf sich verbinden mit",
       "canBeReachedBy": "Erreichbar für"
     },

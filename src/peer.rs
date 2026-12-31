@@ -4,7 +4,7 @@ use hbb_common::{
     bytes::Bytes,
     log,
     rendezvous_proto::*,
-    tokio::sync::{Mutex, RwLock},
+    tokio::sync::{mpsc, Mutex, RwLock},
     ResultType,
 };
 use serde_derive::{Deserialize, Serialize};
@@ -29,6 +29,14 @@ pub(crate) struct PeerInfo {
     pub(crate) ip: String,
 }
 
+/// The connection of a peer that registered over WebSocket or TCP: it has no UDP address to write to.
+#[derive(Clone)]
+pub(crate) struct PeerStream {
+    /// Tells this connection from an older or a newer one of the same peer.
+    pub(crate) id: u64,
+    pub(crate) tx: mpsc::Sender<RendezvousMessage>,
+}
+
 pub(crate) struct Peer {
     pub(crate) socket_addr: SocketAddr,
     pub(crate) last_reg_time: Instant,
@@ -39,6 +47,7 @@ pub(crate) struct Peer {
     pub(crate) info: PeerInfo,
     // pub(crate) disabled: bool,
     pub(crate) reg_pk: (u32, Instant), // how often register_pk
+    pub(crate) stream: Option<PeerStream>, // None: registered over UDP
 }
 
 impl Default for Peer {
@@ -53,6 +62,7 @@ impl Default for Peer {
             // user: None,
             // disabled: false,
             reg_pk: (0, get_expired_time()),
+            stream: None,
         }
     }
 }
@@ -99,7 +109,8 @@ impl PeerMap {
         pk: Bytes,
         ip: String,
     ) -> register_pk_response::Result {
-        log::info!("update_pk {} {:?} {:?} {:?}", id, addr, uuid, pk);
+        // without the uuid, which the server accepts as proof of being the device
+        log::info!("update_pk {} {:?} {:?}", id, addr, pk);
         let (info_str, guid) = {
             let mut w = peer.write().await;
             w.socket_addr = addr;
@@ -129,6 +140,36 @@ impl PeerMap {
             }
             log::info!("pk updated instead of insert");
         }
+        register_pk_response::Result::OK
+    }
+
+    /// Renames a peer. It keeps its row (guid, uuid, pk, user) and its in-memory state.
+    pub(crate) async fn change_id(
+        &self,
+        old_id: &str,
+        new_id: &str,
+        peer: LockPeer,
+    ) -> register_pk_response::Result {
+        let guid = peer.read().await.guid.clone();
+        match self.db.change_id(&guid, old_id, new_id).await {
+            Ok(true) => {}
+            Ok(false) => {
+                log::error!("change_id: {} is not in the database", old_id);
+                return register_pk_response::Result::SERVER_ERROR;
+            }
+            Err(err) => {
+                // the unique index on peer.id refuses an id registered since the caller checked
+                if let Ok(Some(_)) = self.db.get_peer(new_id).await {
+                    return register_pk_response::Result::ID_EXISTS;
+                }
+                log::error!("db.change_id failed: {}", err);
+                return register_pk_response::Result::SERVER_ERROR;
+            }
+        }
+        let mut map = self.map.write().await;
+        map.remove(old_id);
+        map.insert(new_id.to_owned(), peer);
+        log::info!("id changed from {} to {}", old_id, new_id);
         register_pk_response::Result::OK
     }
 
@@ -166,6 +207,21 @@ impl PeerMap {
         let tmp = LockPeer::default();
         w.insert(id.to_owned(), tmp.clone());
         tmp
+    }
+
+    /// The devices that `is_match` accepts, of those in memory.
+    pub(crate) async fn ids_where(&self, is_match: impl Fn(&Peer) -> bool) -> Vec<String> {
+        let peers: Vec<(String, LockPeer)> = {
+            let map = self.map.read().await;
+            map.iter().map(|(k, v)| (k.clone(), v.clone())).collect()
+        };
+        let mut ids = Vec::new();
+        for (id, peer) in peers {
+            if is_match(&*peer.read().await) {
+                ids.push(id);
+            }
+        }
+        ids
     }
 
     #[inline]

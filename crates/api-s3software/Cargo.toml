@@ -20,6 +20,7 @@ aws-sdk-s3 = { version = "1.25", default-features = false, features = ["behavior
 aws-smithy-http-client = { version = "1", default-features = false, features = ["rustls-ring"], optional = true }
 log = "0.4"
 regex = "1.10"
+sha2 = "0.10"
 serde = { version = "1.0", features = ["derive"] }
 toml = "0.5"
 url = "2"

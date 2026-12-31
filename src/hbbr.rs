@@ -44,6 +44,7 @@ fn run_relay() -> ResultType<()> {
     let args = format!(
         "-p, --port=[NUMBER(default={RELAY_PORT})] 'Sets the listening port'
         -k, --key=[KEY] 'Only allow the client with the same key'
+        , --relay-approval 'Only relay the sessions that hbbs forwarded: start hbbs with it too; can also be set with RELAY_APPROVAL=Y'
         , --windows-service 'Runs hbbr as a Windows service (put it in the binPath of sc.exe create, not for a console)'
         ",
     );
@@ -57,6 +58,9 @@ fn run_relay() -> ResultType<()> {
         if let Some(section) = v.section(None::<String>) {
             section.iter().for_each(|(k, v)| std::env::set_var(k, v));
         }
+    }
+    if matches.is_present("relay-approval") {
+        std::env::set_var("RELAY_APPROVAL", "Y");
     }
     let mut port = RELAY_PORT;
     if let Ok(v) = std::env::var("PORT") {

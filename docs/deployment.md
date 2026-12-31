@@ -113,6 +113,26 @@ console and the web client through a reverse proxy on 443 (next section). Direct
 
 Check from another machine: `rustdesk-utils doctor <your server>`.
 
+## Relay only the sessions of `hbbs`
+
+By default `hbbr` joins any two connections that show the public key and the same session number, whether `hbbs` knows
+the session or not. With `RELAY_APPROVAL=Y` (or `--relay-approval`) on **both** servers, `hbbs` approves a session when
+it forwards it between a controller and a device, and `hbbr` refuses the others. The clients need no change.
+
+- **Set it on `hbbs` first**, then on `hbbr`: a relay that expects approvals and gets none refuses every session. An
+  `hbbr` without the option ignores them.
+- Both servers need **the same key pair**: start `hbbr` with `-k _` or `-k <public key>`; `hbbs` needs the private half,
+  in its data directory. `-k <private key>` works on both too. A server without a usable key does not start.
+- `hbbs` sends the approvals to every relay of `-r` / `RELAY`, on its TCP port (21117), or to its own machine without
+  that option. A relay that is only set in the clients gets none and refuses them. In containers, set `RELAY` to a name
+  that `hbbs` can reach too.
+- The clocks of the two servers may differ by up to 2 minutes.
+- What an approval is worth depends on whom `hbbs` serves. Without `--logged-in-only`, anybody with the public key can
+  ask for a session with a registered device. Use the two options together **to keep strangers off your relay**: `hbbs`
+  then approves nothing for a client that is not logged in.
+- To check it, connect to a device through the relay, then look in the log of `hbbr`: it says `RELAY_APPROVAL=Y` at the
+  start, and "not approved by hbbs" for each session it refuses.
+
 ## TLS reverse proxy
 
 The embedded API server speaks plain HTTP and has no protection against abuse. Browsers need **TLS** for the web
@@ -169,6 +189,30 @@ backend hbbr_wss_backend
     server srv_main 127.0.0.1:21119
 ```
 
+### The address of the clients behind a proxy
+
+On the WebSocket ports (21118, 21119) every connection comes from the proxy. To know the real address of the clients,
+`hbbs` and `hbbr` read `X-Real-IP` and `X-Forwarded-For`, but only from the proxies listed in `TRUSTED_PROXIES`:
+
+```
+TRUSTED_PROXIES=127.0.0.1,10.0.0.0/8
+```
+
+The default is to trust nobody, and the address is then the one of the proxy. `hbbs` uses the address as one of the proofs
+that a device is itself, so list a proxy **only if it sets one of these headers itself and removes or completes the one a
+client sent**. The HAProxy example above does not: its WebSocket frontends forward the bytes without reading them. When
+the two headers disagree, neither is believed.
+
+Devices that use WebSocket ("Use WebSocket" in the client) register through the proxy too. With an untrusted proxy they
+all have its address, and `hbbs` accepts about 30 registrations a minute and 300 different devices a day from one address:
+with more than a few such devices, `TRUSTED_PROXIES` is needed. The proxy must also keep an idle WebSocket open for more
+than 15 s, the time between two heartbeats.
+
+Up to 1.1.16-sctg.17 these headers were believed from any client. If your proxy sets them, add `TRUSTED_PROXIES` when you
+upgrade; otherwise `hbbs` says once in its log that it ignores them.
+
+### Notes
+
 Here `hbbs` is started with `--api-port=21113` so that the proxy can own 21114 and 443; the API is then not reachable
 without TLS from outside, as long as the firewall does not open 21113. The timeouts above are short: raise
 `timeout client` and `timeout server` if WebSocket sessions are cut. `hbbs` does not log the WebSocket rendezvous
@@ -180,18 +224,68 @@ the `Host` header and `X-Forwarded-Proto` unchanged.
 ## Only logged-in users can control
 
 `--logged-in-only` (`LOGGED_IN_ONLY=Y`) makes `hbbs` call `POST /api/currentUser` of its own API with the token the
-client sends in its connection request. Without a token the client gets "The connection is not allowed. You have not
+client sends in its connection request or relay request. Without a token the client gets "The connection is not allowed. You have not
 logged in."; with a token the API refuses, "Your session expired."; and "login server is unreachable" if the API does
 not answer. The API must therefore be reachable by `hbbs` on the `--api-port` it was given.
 
+The web client asks `GET /api/webclient` when it opens. With this option it shows only its login until the user signs
+in, without the id field and the server settings. This is a matter of display: `hbbs` is what refuses the connection.
+A web client built before this, or one in front of an older server, shows its usual page.
+
 Sessions are stored in the database (a hash of the token, 90 days): restarting `hbbs` does not log anybody out.
+Disabling or deleting a user ends its sessions at once, and a change of role applies to its next request.
+
+### Only logged-in users see who is online
+
+The clients ask on port 21115 which of the devices they list are online. That question carries no token, so by default
+`hbbs` answers it to anybody who knows an id. With `--online-logged-in-only` (`ONLINE_LOGGED_IN_ONLY=Y`) it only
+answers an address where a user is logged in, and tells everybody else that all the devices are offline. Use it
+together with `--logged-in-only`: without that one, the answer to a connection request still tells whether a device is
+online.
+
+An address counts when:
+
+- a device registered from it belongs to a user, that is, somebody logged in on it; or
+- a request with a valid token came from it in the last 24 hours, to the API or, with `--logged-in-only`, to connect.
+
+An IPv6 address stands for its /64 network. What to expect:
+
+- Everybody behind the same public address (a company, a mobile operator) gets the answer that a logged-in user of
+  that address gets. The server cannot tell them apart.
+- **Behind a reverse proxy**, the API has to receive the address of the client in `X-Real-IP` (nginx:
+  `proxy_set_header X-Real-IP $remote_addr;`, HAProxy: `http-request set-header X-Real-IP %[src]`). With a CDN in
+  front, the proxy first has to restore the address of the client (nginx: `real_ip_header` and `set_real_ip_from`).
+  Without it only the first rule and connection requests count.
+- The web client and the clients with "Use WebSocket" ask through the proxy: list it in `TRUSTED_PROXIES` (see
+  [above](#the-address-of-the-clients-behind-a-proxy)). Without it they have the address of the proxy. If that is the
+  loopback, they see every device offline; if it is another address, all of them share it, and one logged-in user opens
+  the answer to everybody.
+- A logout does not close the answer at once: the address counts until the 24 hours are over, and a device keeps its
+  owner. The devices of a disabled or deleted user stop counting immediately.
+- `hbbs` has to see the addresses of the clients too. If a container network or a TCP proxy replaces them all with
+  one address, everybody shares it and the option protects nothing.
+- A device that registers is not affected by a restart of `hbbs`. A client that does not register, such as an iPhone,
+  can show every device offline after a restart, on a new network, or if it reaches the API over IPv6 and `hbbs` over
+  IPv4, until its next request with a token (opening the app, or a connection). Connections still work.
+- With an API database other than that of `hbbs` (`DB_URL`), only the second rule counts.
 
 ## Users, groups and the console
 
 Open `http://<server>:21114/` (or your TLS address), log in as `admin` with the default password `Hello,world!` and
 **change it at once**: it is public. The console manages users, groups, devices and address books (read-only,
-read-write or admin rules per user or group). The API reference is at `/api/doc/` and in
+read-write or admin rules per user or group). The default `admin` is only created in a database without users: once
+deleted it does not come back, and the last active administrator cannot be deleted, disabled or demoted. The API reference is at `/api/doc/` and in
 [REST API](api.md).
+
+### When a device changes its id
+
+"Change ID" in the client renames the device on the server: it keeps its key, its owner and its groups. The request holds
+no signature, so `hbbs` accepts it only with the uuid of the device and from the address the device last registered from.
+A device that has just changed network has to register again first, and one that reaches `hbbs` over IPv4 for one and IPv6
+for the other is refused.
+
+The address books and the history of the connections keep the former id: edit the entries by hand. The former id is free
+again, so another device can take it, and an entry that was not edited would then lead to that device.
 
 ## Login with OpenID Connect and OAuth2
 
@@ -251,7 +345,11 @@ The client can ask your server for new versions. `hbbs` reads `S3CONFIG_FILE` (`
 bucket, keys, and the object keys of the installers, with `{version}` as a placeholder) and answers the update check
 and the download links. Details and the format are in [REST API](api.md#software-update-endpoints). **The file holds
 the credentials of your bucket**: give it a read-only key, never commit the real one, and note that the copy in this
-repository is an example only.
+repository is an example only. Until `AccessKey` and `SecretKey` are replaced, `hbbs` gives no download link and says why
+in its log.
+
+Up to 1.1.16-sctg.17 the example held a real secret key, public since 2024 and now revoked. `hbbs` refuses it, with a
+warning at each start: put your own key in the file, or ignore the warning if you do not distribute a client.
 
 ### Health probes
 
@@ -322,7 +420,9 @@ with a released official client.
 |---|---|
 | clients say "key mismatch" or never connect | the key in the client is not the content of `id_ed25519.pub`; `hbbs` and `hbbr` use different keys or `-k` values |
 | only the relayed connection works | UDP 21116 is not open, or `ALWAYS_USE_RELAY=Y` |
+| `hbbr` logs "not approved by hbbs" | `RELAY_APPROVAL` is set on `hbbr` only, or the approval did not arrive: see the log of `hbbs`, and that of `hbbr` for a refused one (another key, clocks) |
 | "You have not logged in." | the client has no token: it must log in (a web client needs the account of the API server of its own build) |
 | "Your session expired." | the token is unknown to the API server: log in again; check that `--api-port` matches the API |
+| "Change ID" answers "Not available" or "Unknown error" | "Not available": the new id is taken. "Unknown error": `hbbs` did not recognise the device, see [When a device changes its id](#when-a-device-changes-its-id) |
 | web client cannot connect | the proxy's log; certificates; 21120 and 21121 open; the `Host` header |
 | nothing in `hbbs`'s log | set `RUST_LOG=debug`; the WebSocket rendezvous requests are not logged by `hbbs` |

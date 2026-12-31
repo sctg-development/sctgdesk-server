@@ -104,6 +104,18 @@ impl Database {
         .await?)
     }
 
+    /// Whether a user is logged in on one of these devices (the API server writes the owner of a device at the login).
+    /// A disabled user does not count: its sessions are over, but it still owns its devices.
+    pub async fn any_has_owner(&self, ids: &[String]) -> ResultType<bool> {
+        Ok(sqlx::query_scalar(
+            r#"select exists(select 1 from peer where id in (select value from json_each(?))
+               and "user" in (select guid from "user" where status = 1))"#,
+        )
+        .bind(serde_json::to_string(ids)?)
+        .fetch_one(self.pool.get().await?.deref_mut())
+        .await?)
+    }
+
     pub async fn insert_peer(
         &self,
         id: &str,
@@ -142,6 +154,19 @@ impl Database {
         .execute(self.pool.get().await?.deref_mut())
         .await?;
         Ok(())
+    }
+
+    /// Returns false if no peer has this guid and this id. Fails if `new_id` is taken.
+    pub async fn change_id(&self, guid: &[u8], old_id: &str, new_id: &str) -> ResultType<bool> {
+        let res = sqlx::query!(
+            "update peer set id=? where guid=? and id=?",
+            new_id,
+            guid,
+            old_id
+        )
+        .execute(self.pool.get().await?.deref_mut())
+        .await?;
+        Ok(res.rows_affected() > 0)
     }
 }
 

@@ -34,9 +34,16 @@ Kept deliberately small, see [Syncing with upstream](upstream-sync.md):
 
 - `src/main.rs`: starts the API server, defines `API_PORT`;
 - `src/rendezvous_server.rs`: the TCP [key exchange](key-exchange.md) and its tests;
+- `src/rendezvous_server.rs`, `src/peer.rs`: devices registered on a WebSocket or TCP connection;
 - `src/common.rs`: the `--require-kx-v1` flag.
 
 ## Transports
 
 `hbbs` speaks UDP, TCP and WebSocket natively (upstream). On TCP and WebSocket, the connection is encrypted by a
 key exchange that our server implements and upstream's server does not.
+
+A device registers over UDP, or on a connection ("Use WebSocket" and "Disable UDP" in the client). In the second case
+it sends one `RegisterPk` and keeps the connection open: `hbbs` writes `PunchHole`, `FetchLocalAddr` and
+`RequestRelay` there, and an empty frame every 15 s that the client sends back. The device is online as long as it
+answers. Its place is only taken by a `RegisterPk` with the same uuid, on another connection or over UDP. A reverse
+proxy has to keep an idle WebSocket open for more than 15 s.

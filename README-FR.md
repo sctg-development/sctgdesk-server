@@ -227,7 +227,9 @@ Public :**Modifiez-le dès la première connexion**.
 | ALWAYS_USE_RELAY | hbbs | si réglé sur**« Y »**interdit la connexion directe entre les pairs |
 | DB_URL | hbbs | chemin de la base de données SQLite (par défaut`./db_v2.sqlite3`) |
 | LOGGED_IN_ONLY | hbbs | si réglé sur**« Y »**seuls les utilisateurs connectés peuvent contrôler un pair (identique à`--logged-in-only`) |
+| ONLINE_LOGGED_IN_ONLY | hbbs | si réglé sur**« Y »**seules les adresses des utilisateurs connectés sont informées de quels appareils sont en ligne (identique à`--online-logged-in-only`); désactivé par défaut, voir[le guide de déploiement](docs/deployment.md#only-logged-in-users-see-who-is-online)|
 | ALLOW_REMOTE_BACKUP | hbbs | si réglé sur**« Y »**, un administrateur peut télécharger une sauvegarde (base de données, paire de clés, configuration) avec`GET /api/backup`ou depuis la console (identique à`--allow-remote-backup`); désactivé par défaut, voir[le guide de déploiement](docs/deployment.md#download-a-backup)|
+| RELAY_APPROVAL | hbbs, hbbr | si réglé sur**« Y »**sur les deux,`hbbr`ne relaie que les sessions qui`hbbs`transféré (identique à`--relay-approval`); désactivé par défaut, voir[le guide de déploiement](docs/deployment.md#relay-only-the-sessions-of-hbbs)|
 | REQUIRE_KX_V1 | hbbs | si défini sur**« Y »**refuse les clients utilisant l’ancien échange de clés TCP (version 0) (identique à`--require-kx-v1`) |
 | DOWNGRADE_START_CHECK | hbbr | Vérification du délai (en secondes) avant la rétrogradation |
 | DOWNGRADE_THRESHOLD | hbbr | seuil de contrôle de rétrogradation (bit/ms) |
@@ -241,6 +243,7 @@ Public :**Modifiez-le dès la première connexion**.
 | LOG_FORMAT | HBBS, HBBR |**« JSON »**: un objet JSON par ligne logarithme (`time`,`level`,`target`,`file`,`line`,`msg`); par défaut : texte |
 | RUST_LOG | tous | définir le niveau de débogage (error|warn|info|debug|trace) |
 | ROCKET_SECRET_KEY | hbbs | clé qui signe les cookies du serveur API (base64, 64 octets). Par défaut : généré au premier démarrage dans`secret_key.txt`à côté de la base de données |
+| TRUSTED_PROXIES | hbbs, hbbr | adresses ou réseaux (séparés par une virgule) des proxies inverses dont`X-Real-IP`et`X-Forwarded-For`sont supposés sur les ports WebSocket ; par défaut : aucun, voir[le guide de déploiement](docs/deployment.md#the-address-of-the-clients-behind-a-proxy)|
 | S3CONFIG_FILE | hbbs | chemin du fichier de mise à jour logicielle (`s3config.toml`) |
 | SINGLE_BANDWIDTH | hbbr | bande passante maximale pour une seule connexion (en Mb/s) |
 | TOTAL_BANDWIDTH | hbbr | bande passante totale maximale (en Mb/s) |

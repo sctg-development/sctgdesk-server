@@ -203,7 +203,7 @@ WEB_LAUNCH_JS = """// ===== launch from the web console (client/branding.py) ===
     }
     if (id) {
       localStorage.setItem('last_remote_id', id); // pre-fills the id field of the connection page
-      localStorage.setItem('launch-connect', 'Y'); // read once by the connection page, which then connects
+      localStorage.setItem('launch-connect', 'Y'); // read once by the connection page, which then asks whether to connect
     }
     if (token || id || user) {
       query.delete('id');
@@ -215,6 +215,38 @@ WEB_LAUNCH_JS = """// ===== launch from the web console (client/branding.py) ===
   }
 })();
 // ===== end of the launch from the web console =====
+
+"""
+
+# Which devices of a list are online: a TODO in the web client of 1.2.5, so all of them showed as offline. The browser asks
+# hbbs on its WebSocket; the answer has one bit per id, the first one in the highest bit.
+WEB_ONLINE_JS = """export async function queryOnlines(value) {
+  try {
+    const ids = JSON.parse(value);
+    const states = await queryOnlineStates(ids);
+    const isOnline = (_, i) => (states[i >> 3] & (0x80 >> (i & 7))) !== 0;
+    onRegisteredEvent(JSON.stringify({
+      name: 'callback_query_onlines',
+      onlines: ids.filter(isOnline).join(','),
+      offlines: ids.filter((id, i) => !isOnline(id, i)).join(','),
+    }));
+  } catch (e) {
+    console.log('Failed to query the online states', e); // the list keeps the states that it has
+  }
+}"""
+
+WEB_ONLINE_TS = """export async function queryOnlineStates(peers: string[]): Promise<Uint8Array> {
+  const ws = new Websock(getDefaultUri(), true);
+  try {
+    await ws.open();
+    ws.sendRendezvous({ online_request: { id: "", peers } });
+    const msg = (await ws.next()) as rendezvous.RendezvousMessage;
+    if (!msg.online_response) throw "Unexpected answer";
+    return msg.online_response.states;
+  } finally {
+    ws.close();
+  }
+}
 
 """
 
@@ -261,6 +293,12 @@ def web_rules_for(cfg):
         # started with --logged-in-only answered "You have not logged in."
         Rule(['flutter/web/js/src/connection.ts'], 'token: localStorage.getItem("access_token") || undefined,',
              'token: localStorage.getItem("option:local:access_token") || localStorage.getItem("access_token") || undefined,'),
+        # The online states of the device lists
+        Rule(['flutter/web/js/src/globals.js'], 'import Connection from "./connection";\nimport PORT',
+             'import Connection from "./connection";\nimport { queryOnlineStates } from "./connection";\nimport PORT'),
+        Rule(['flutter/web/js/src/globals.js'], 'export function queryOnlines(value) {\n  // TODO: implement this\n}', WEB_ONLINE_JS),
+        Rule([ts], 'testDelay();\n\nfunction getDefaultUri(',
+             'testDelay();\n\n' + WEB_ONLINE_TS + 'function getDefaultUri('),
         # Without an "api-server" option (a fresh browser) the web client asks admin.rustdesk.com for the login options,
         # so the OAuth2 buttons never show: the API server of the brand is the default
         Rule(['flutter/web/js/src/globals.js'], "  return 'https://admin.rustdesk.com';\n}",
@@ -295,17 +333,69 @@ def web_rules_for(cfg):
         Rule(['flutter/lib/web/bridge.dart'],
              'String mainGetLoginDeviceInfo({dynamic hint}) {\n    throw UnimplementedError();',
              "String mainGetLoginDeviceInfo({dynamic hint}) {\n    return js.context.callMethod('getByName', ['login_device_info']) as String;"),
-        # Connect at once when the console opened the page with ?id=: the JavaScript above leaves the id in
-        # "last_remote_id" and a one-shot flag; the native clients never set it, so this is a no-op for them
-        Rule(['flutter/lib/desktop/pages/connection_page.dart'],
+        # The bridge has no local cache of the address book and of the groups. Clearing it threw during the log
+        # out, before its "Waiting" dialog was closed. Nothing to save or clear, and the JSON null is read as no cache
+        *(Rule(['flutter/lib/web/bridge.dart'],
+               f'{signature} {{\n    throw UnimplementedError();',
+               f'{signature} {{\n    return Future.value({result});')
+          for cache in ('Ab', 'Group')
+          for signature, result in (
+              (f'Future<void> mainSave{cache}({{required String json, dynamic hint}})', ''),
+              (f'Future<void> mainClear{cache}({{dynamic hint}})', ''),
+              (f'Future<String> mainLoad{cache}({{dynamic hint}})', "'null'"))),
+        # Offer to connect when the console opened the page with ?id=: the JavaScript above leaves the id in
+        # "last_remote_id" and a one-shot flag; the native clients never set it, so this is a no-op for them.
+        # It asks first, because any link can carry an id
+        # The home of the web client is the mobile page (WebHomePage), on a computer too
+        Rule(['flutter/lib/mobile/pages/connection_page.dart'],
              "          setState(() {\n            _idController.id = lastRemoteId;\n          });\n        }\n      }();",
              "          setState(() {\n            _idController.id = lastRemoteId;\n          });\n        }\n"
-             "        if (await bind.mainGetOption(key: 'launch-connect') == 'Y') {\n"
+             "        if (isWeb && await bind.mainGetOption(key: 'launch-connect') == 'Y') {\n"
              "          await bind.mainSetOption(key: 'launch-connect', value: '');\n"
              "          WidgetsBinding.instance.addPostFrameCallback((_) {\n"
-             "            if (mounted) onConnect();\n"
+             "            if (mounted) confirmLaunch(lastRemoteId);\n"
              "          });\n"
              "        }\n      }();"),
+        Rule(['flutter/lib/mobile/pages/connection_page.dart'],
+             "    connect(context, id);\n"
+             "  }\n"
+             "\n"
+             "  /// UI for software update.\n",
+             "    connect(context, id);\n"
+             "  }\n"
+             "\n"
+             "  /// The page was opened with an id. Any link can do that, so nothing connects before the user agrees.\n"
+             "  void confirmLaunch(String id) {\n"
+             "    gFFI.dialogManager.show((setState, close, context) {\n"
+             "      submit() {\n"
+             "        close();\n"
+             "        connect(this.context, id);\n"
+             "      }\n"
+             "\n"
+             "      return CustomAlertDialog(\n"
+             "        title: Text(translate('Connect')),\n"
+             "        content: Text(formatID(id), style: const TextStyle(fontSize: 20)),\n"
+             "        actions: [\n"
+             "          dialogButton('Cancel', onPressed: close, isOutline: true),\n"
+             "          dialogButton('Connect', onPressed: submit),\n"
+             "        ],\n"
+             "        onSubmit: submit,\n"
+             "        onCancel: close,\n"
+             "      );\n"
+             "    });\n"
+             "  }\n"
+             "\n"
+             "  /// UI for software update.\n"),
+        # Only the login until the user signs in, when hbbs runs with --logged-in-only (login_gate.dart of web-overlay/),
+        # and no menu entry for the servers then: it changes nothing but this browser's own settings
+        Rule(['flutter/lib/main.dart'], "import 'mobile/pages/home_page.dart';\nimport 'mobile/pages/server_page.dart';\n",
+             "import 'mobile/pages/home_page.dart';\nimport 'web/login_gate.dart';\nimport 'mobile/pages/server_page.dart';\n"),
+        Rule(['flutter/lib/main.dart'], '                  ? WebHomePage()\n', '                  ? const WebLoginGate()\n'),
+        Rule(['flutter/lib/mobile/pages/connection_page.dart'], "import 'scan_page.dart';\nimport 'settings_page.dart';\n",
+             "import 'scan_page.dart';\nimport '../../web/login_gate.dart';\nimport 'settings_page.dart';\n"),
+        Rule(['flutter/lib/mobile/pages/connection_page.dart'],
+             "                  : <PopupMenuItem<String>>[]) +\n              [\n                PopupMenuItem(\n                  value: \"server\",",
+             "                  : <PopupMenuItem<String>>[]) +\n              [\n                if (!WebLoginGate.loginRequired)\n                PopupMenuItem(\n                  value: \"server\","),
         # The landing page asks our API server for the download links
         Rule(['flutter/web/client.html'], '__API_SERVER__', api),
         Rule(['flutter/lib/**/*.dart'], 'RustDesk', app),
