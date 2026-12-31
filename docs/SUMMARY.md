@@ -14,6 +14,7 @@
 - [The client](client.md)
 - [Syncing with upstream](upstream-sync.md)
 - [Versions and releases](releases.md)
+- [Privacy policy](privacy.md)
 - [Contributing](contributing.md)
 - [Roadmap](roadmap.md)
 - [History](history.md)
