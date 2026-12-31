@@ -1410,6 +1410,35 @@ fn a_failed_login_answers_a_json_error() {
     );
 }
 
+/// The uuid of a phone is not a text: `hbbs` panicked and "Continue with ..." answered 500 (#22).
+#[test]
+fn a_provider_sign_in_accepts_the_uuid_of_a_phone() {
+    let _lock = ONE_SERVER_AT_A_TIME
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let server = Server::start(&[], &[]);
+    let start = |uuid: &str| {
+        let body = serde_json::json!({
+            "deviceInfo": { "name": "iPhone16,2", "os": "ios", "type": "client" },
+            "id": "123456789",
+            "op": "dex",
+            "uuid": uuid,
+        });
+        let (status, body) = server.http("POST", "/api/oidc/auth", None, &body.to_string());
+        assert_eq!(status, 200, "uuid {uuid}: {body}");
+        json(&body)
+    };
+    // the one of the issue, and the one of a computer, which is a text
+    for uuid in [
+        "KxANXXNXwSMHX2ekciUpsq82Vi9UtBa1MCSUKiT3sKA=",
+        "Y29tcHV0ZXI=",
+    ] {
+        let answer = start(uuid);
+        assert!(answer["url"].as_str().unwrap().starts_with("http"), "{answer}");
+    }
+    assert_eq!(start("not base64!")["code"], "UUID_ERROR");
+}
+
 #[test]
 fn the_secret_key_is_generated() {
     let _lock = ONE_SERVER_AT_A_TIME

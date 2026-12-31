@@ -30,6 +30,7 @@ request, and plain HTTP to the API. They exist because each of these failed in p
 | `logged_in_only_checks_tokens_on_the_configured_api_port` | the token check ignored `--api-port` and called port 21114 |
 | `logged_in_only_also_covers_relay_requests` | `--logged-in-only` checked connection requests but not relay requests |
 | `the_web_client_is_told_whether_a_login_is_required` | a web client that offers to connect although `hbbs` refuses signed-out users |
+| `a_provider_sign_in_accepts_the_uuid_of_a_phone` | the sign-in through a provider answered 500 to the phones, whose uuid is not a text |
 | `key_exchange_works_with_the_official_client_logic` | a change that breaks the official client's handshake |
 | `hbbr_pairs_two_ends_that_arrive_together` | when both ends of a session reached `hbbr` at the same moment, it stored both and paired neither |
 | `the_device_of_a_user_opens_the_online_states_to_its_address`, `a_token_opens_the_online_states_to_the_address_it_comes_from` | with `--online-logged-in-only`, a stranger learns who is online, also after registering a device or once the account is disabled, or a logged-in user does not |

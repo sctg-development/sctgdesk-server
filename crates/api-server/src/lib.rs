@@ -1735,15 +1735,13 @@ async fn oidc_auth(
     let request = request.data;
 
     let uuid_code = Uuid::new_v4().to_string();
-    let uuid_decoded = BASE64_STANDARD.decode(request.uuid.clone());
-    if uuid_decoded.is_err() {
+    // the phones send the base64 of bytes that are not a text: it is only checked, and kept as it is
+    if BASE64_STANDARD.decode(&request.uuid).is_err() {
         return Json(OidcAuthUrl {
             url: "".to_string(),
             code: "UUID_ERROR".to_string(),
         });
     }
-    let uuid_decoded = uuid_decoded.unwrap();
-    let uuid_client = String::from_utf8(uuid_decoded).unwrap();
     let callback_url = format!("{}/api/oidc/callback", get_host(headers.clone()));
     let providers_config = state
         .get_oauth2_config(oauth2::get_providers_config_file().as_str())
@@ -1788,7 +1786,7 @@ async fn oidc_auth(
             uuid_code.clone(),
             OidcState {
                 id: request.id.clone(),
-                uuid: uuid_client,
+                uuid: request.uuid.clone(),
                 code: None,
                 auth_token: None,
                 redirect_url: Some(redirect_url.clone()),
