@@ -49,6 +49,11 @@ request, and plain HTTP to the API. They exist because each of these failed in p
 | `a_device_moves_between_connections_and_udp` | an old connection, or a request without the uuid and key, that takes a device offline or moves it |
 | `an_id_change_leaves_the_connection_of_the_device_alone` | a device that is no longer reached after it changed its id, because the short connection of the request took the place of its own |
 | `a_device_on_websocket_stays_online_as_long_as_it_answers_the_heartbeats` | the connection of a device closed after 30 s, or a dead one that stays online (this test takes 50 s) |
+| `webrtc_signalling_reaches_both_sides` | hbbs dropped the WebRTC offers, answers and ICE candidates of the clients, which then never connected over WebRTC |
+| `webrtc_signalling_reaches_a_device_on_websocket` | the offer and the candidates written over UDP to a device with "Use WebSocket" |
+| `ice_candidates_are_only_forwarded_within_a_session` | ICE candidates forwarded without an accepted request, with another key, or after the controller left |
+| `controllers_behind_one_address_keep_their_own_sessions` | behind a proxy, the WebRTC session of one controller took the answer to another one |
+| `no_offer_is_forwarded_when_the_relay_is_mandatory` | WebRTC connecting two clients directly with `ALWAYS_USE_RELAY=Y` |
 | `a_session_survives_a_restart` | every restart of `hbbs` logged all users out (the sessions were only in memory); also checks `/api/device-group/accessible` and that a logout is final |
 | `disabling_demoting_or_deleting_a_user_applies_at_once` | the rights of a session were read once, at the login: a disabled, demoted or deleted user kept them until the next restart |
 | `a_deleted_default_admin_does_not_come_back` | every start recreated the default administrator, with its public password, if it had been deleted; also checks that the last administrator cannot be deleted |

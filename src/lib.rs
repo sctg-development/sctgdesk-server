@@ -6,4 +6,5 @@ mod database;
 mod peer;
 pub mod relay_approval;
 mod version;
+mod webrtc_signal;
 pub mod windows_service;
