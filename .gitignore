@@ -18,3 +18,6 @@ data
 /client/work/
 secret_key.txt
 .env.local
+
+# Local backups made by entangle: they are personal archives and must never reach the public repository
+entangle-backup-*.tgz
