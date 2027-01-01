@@ -3,8 +3,10 @@ name: winget
 # Opens the pull request to microsoft/winget-pkgs for a release. release.yml runs it once the archives are on a full
 # release (when the repository variable WINGET_ENABLED is "true", i.e. after the first manual submission), or by hand
 # for a tag.
-# Needs the secret WINGET_TOKEN (classic token, scope public_repo, of the account that owns a fork of winget-pkgs) and
-# a package that already exists in winget-pkgs: see packaging/winget/README.md for the first submission.
+# Needs the secret WINGET_TOKEN (classic token, scopes public_repo and workflow, of the account that owns a fork of
+# winget-pkgs) and a package that already exists in winget-pkgs: see packaging/winget/README.md for the first submission.
+# The workflow scope is required because the action syncs the fork first, and the upstream commits may change the
+# workflow files of winget-pkgs, which GitHub refuses from a token without it.
 on:
   workflow_dispatch:
     inputs:
