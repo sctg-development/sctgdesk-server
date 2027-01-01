@@ -577,7 +577,7 @@ pub struct OidcUserInfo {
 #[derive(Clone)]
 pub struct OidcState {
     pub id: String,           // is id of the Rustdesk client
-    pub uuid: String,         // is uuid of the Rustdesk client
+    pub uuid: String,         // is uuid of the Rustdesk client, in base64
     pub code: Option<String>, // is openid_code
     pub auth_token: Option<String>,
     pub redirect_url: Option<String>,
